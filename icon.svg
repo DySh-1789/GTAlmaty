@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1a2a4c"/>
+      <stop offset="60%" stop-color="#e87a3d"/>
+      <stop offset="100%" stop-color="#f2c14e"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="22" fill="url(#sky)"/>
+  <polygon points="0,112 36,52 68,94 98,46 128,112" fill="#2c3e50"/>
+  <polygon points="36,52 24,72 34,68 42,74 48,66" fill="#eef6ff"/>
+  <polygon points="98,46 84,70 94,65 103,72 110,63" fill="#eef6ff"/>
+  <rect x="52" y="42" width="24" height="72" rx="4" fill="#d9cbb0"/>
+  <polygon points="48,42 54,28 60,38 64,24 68,38 74,28 80,42" fill="#f7c948"/>
+  <rect x="0" y="108" width="128" height="20" fill="#1b1f26"/>
+  <text x="64" y="122" font-family="Arial, sans-serif" font-weight="bold" font-size="14" fill="#f7c948" text-anchor="middle">GTALMATY</text>
+</svg>

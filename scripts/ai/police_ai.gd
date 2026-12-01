@@ -1,0 +1,165 @@
+class_name PoliceAI
+extends Node
+
+const SIGHT_RANGE: float = 95.0
+const ARREST_RANGE: float = 7.8
+const ARREST_TIME_REQUIRED: float = 2.6
+
+var vehicle: BaseVehicle = null
+var road_network: RoadNetwork = null
+
+var from_node_id: int = 0
+var to_node_id: int = 1
+var patrol_target: Vector3 = Vector3.ZERO
+var path_nodes: Array[int] = []
+var path_idx: int = 0
+
+var _repath_timer: float = 0.0
+var _stuck_timer: float = 0.0
+var _reverse_timer: float = 0.0
+var _arrest_progress: float = 0.0
+
+
+func setup(v: BaseVehicle, net: RoadNetwork, start_from: int, start_to: int) -> void:
+	vehicle = v
+	road_network = net
+	from_node_id = start_from
+	to_node_id = start_to
+	v.has_npc_driver = true
+	v.ai_controller = self
+	patrol_target = road_network.get_lane_point(from_node_id, to_node_id, 1.0, 4.6)
+
+
+func _physics_process(delta: float) -> void:
+	if vehicle == null or not is_instance_valid(vehicle) or not vehicle.has_npc_driver:
+		queue_free()
+		return
+	if road_network == null:
+		return
+
+	var stars := WantedManager.wanted_stars
+	if stars <= 0 or GameState.play_mode == GameState.PlayMode.BUSTED:
+		vehicle.siren_active = false
+		_arrest_progress = 0.0
+		_run_patrol(delta)
+		return
+
+	# Active pursuit ("Жол Полициясы" chase!)
+	vehicle.siren_active = true
+	var my_pos := vehicle.global_position
+	var player_pos := GameState.get_player_world_position()
+	var dist_to_player := Vector2(player_pos.x - my_pos.x, player_pos.z - my_pos.z).length()
+
+	if dist_to_player < SIGHT_RANGE:
+		WantedManager.report_police_sight(player_pos)
+
+	# Check arrest / busted condition
+	var player_spd_kmh := GameState.get_player_velocity().length() * 3.6
+	if dist_to_player < ARREST_RANGE and player_spd_kmh < 11.0:
+		_arrest_progress += delta
+		if _arrest_progress >= ARREST_TIME_REQUIRED:
+			_arrest_progress = 0.0
+			GameState.trigger_busted("ЗАДЕРЖАН ЖОЛ ПОЛИЦИЯСЫ")
+			return
+	else:
+		_arrest_progress = maxf(0.0, _arrest_progress - delta * 1.5)
+
+	# Reverse unstuck helper
+	if _reverse_timer > 0.0:
+		_reverse_timer -= delta
+		vehicle.ai_throttle = -0.60
+		vehicle.ai_brake = 0.0
+		vehicle.ai_steer = 0.75
+		return
+
+	if vehicle.get_speed_kmh() < 3.0 and dist_to_player > 10.0:
+		_stuck_timer += delta
+		if _stuck_timer > 2.4:
+			_stuck_timer = 0.0
+			_reverse_timer = 1.1
+			return
+	else:
+		_stuck_timer = 0.0
+
+	var chase_target := player_pos
+	if dist_to_player > 62.0:
+		# Navigate via Almaty RoadNetwork A* when player is across blocks
+		_repath_timer -= delta
+		if _repath_timer <= 0.0 or path_nodes.is_empty():
+			_repath_timer = 1.8
+			path_nodes = road_network.find_path(my_pos, WantedManager.last_known_player_pos)
+			path_idx = 0
+		if path_idx < path_nodes.size():
+			var wp := road_network.get_node_pos(path_nodes[path_idx])
+			if Vector2(wp.x - my_pos.x, wp.z - my_pos.z).length() < 16.0 and path_idx + 1 < path_nodes.size():
+				path_idx += 1
+				wp = road_network.get_node_pos(path_nodes[path_idx])
+			chase_target = wp
+	else:
+		# Direct intercept lead target
+		chase_target = player_pos + GameState.get_player_velocity() * 0.45
+
+	var flat_vec := Vector3(chase_target.x - my_pos.x, 0.0, chase_target.z - my_pos.z)
+	var steer := _compute_steer(flat_vec)
+	vehicle.ai_steer = steer
+
+	var chase_cap := lerpf(95.0, 175.0, clampf(float(stars) / 5.0, 0.0, 1.0))
+	var spd := vehicle.get_speed_kmh()
+	if dist_to_player < 9.0 and player_spd_kmh < 15.0:
+		vehicle.ai_throttle = 0.0
+		vehicle.ai_brake = 0.9
+	elif spd < chase_cap:
+		vehicle.ai_throttle = clampf(0.85 - absf(steer) * 0.30, 0.42, 0.98)
+		vehicle.ai_brake = 0.0
+	else:
+		vehicle.ai_throttle = 0.1
+		vehicle.ai_brake = 0.2
+
+
+func _run_patrol(delta: float) -> void:
+	var pos := vehicle.global_position
+	var flat_to := Vector3(patrol_target.x - pos.x, 0.0, patrol_target.z - pos.z)
+	if flat_to.length() < 12.0:
+		var nbs := road_network.get_neighbors(to_node_id)
+		if not nbs.is_empty():
+			var cands: Array[int] = []
+			for n in nbs:
+				if n != from_node_id:
+					cands.append(n)
+			if cands.is_empty():
+				cands.append(from_node_id)
+			var chosen: int = cands[randi() % cands.size()]
+			from_node_id = to_node_id
+			to_node_id = chosen
+			patrol_target = road_network.get_lane_point(from_node_id, to_node_id, 1.0, 4.6)
+		flat_to = Vector3(patrol_target.x - pos.x, 0.0, patrol_target.z - pos.z)
+
+	vehicle.ai_steer = _compute_steer(flat_to)
+	var spd := vehicle.get_speed_kmh()
+	if spd < 44.0:
+		vehicle.ai_throttle = 0.45
+		vehicle.ai_brake = 0.0
+	else:
+		vehicle.ai_throttle = 0.0
+		vehicle.ai_brake = 0.15
+
+	if spd < 2.0:
+		_stuck_timer += delta
+		if _stuck_timer > 4.0:
+			_stuck_timer = 0.0
+			_reverse_timer = 1.0
+	else:
+		_stuck_timer = 0.0
+
+
+func _compute_steer(flat_vec: Vector3) -> float:
+	if flat_vec.length_squared() < 0.01:
+		return 0.0
+	var dir := flat_vec.normalized()
+	var fwd := vehicle.global_transform.basis.z
+	fwd.y = 0.0
+	if fwd.length_squared() < 0.001:
+		return 0.0
+	fwd = fwd.normalized()
+	var angle := atan2(fwd.cross(dir).y, clampf(fwd.dot(dir), -1.0, 1.0))
+	return clampf(angle * 1.65, -1.0, 1.0)
