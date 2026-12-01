@@ -2,61 +2,123 @@ class_name CityGenerator
 extends Node3D
 
 var _rng := RandomNumberGenerator.new()
+var _unit_box_mesh: BoxMesh = null
+var _poplar_crown_mesh: CylinderMesh = null
 
 
 func build_city() -> void:
 	_rng.seed = 20260727
+	_unit_box_mesh = BoxMesh.new()
+	_unit_box_mesh.size = Vector3.ONE
+
+	_poplar_crown_mesh = CylinderMesh.new()
+	_poplar_crown_mesh.top_radius = 0.45
+	_poplar_crown_mesh.bottom_radius = 2.1
+	_poplar_crown_mesh.height = 1.0
+	_poplar_crown_mesh.radial_segments = 6
+
 	_build_ground_and_perimeter()
 	_build_roads_and_markings()
-	_build_aryks_and_streetlamps()
-	_build_city_blocks()
+
+	var props_root := Node3D.new()
+	props_root.name = "AlmatyStreetProps"
+	add_child(props_root)
+	var prop_batches: Dictionary = {}
+	var poplar_crowns: Array[Transform3D] = []
+
+	_build_aryks_and_streetlamps(prop_batches, poplar_crowns)
+	_build_city_blocks(prop_batches, poplar_crowns)
+
+	# Flush all batched street props, avenue trees, and park trees in minimal draw calls
+	_flush_box_batches(props_root, prop_batches)
+	var leaf_mat := MaterialPalette.get_mat("poplar_leaf", Color(0.20, 0.48, 0.23), 0.88)
+	_flush_multimesh(props_root, "PoplarCrowns", _poplar_crown_mesh, leaf_mat, poplar_crowns)
 
 
-func _add_mesh_box(parent: Node3D, size: Vector3, pos: Vector3, mat: Material, rot_deg: Vector3 = Vector3.ZERO, add_collider: bool = false) -> MeshInstance3D:
-	var mi := MeshInstance3D.new()
-	var box := BoxMesh.new()
-	box.size = size
-	mi.mesh = box
-	mi.material_override = mat
-	mi.position = pos
-	mi.rotation_degrees = rot_deg
-	parent.add_child(mi)
+func _make_box_xform(size: Vector3, pos: Vector3, rot_deg: Vector3 = Vector3.ZERO) -> Transform3D:
+	var rot_rad := Vector3(deg_to_rad(rot_deg.x), deg_to_rad(rot_deg.y), deg_to_rad(rot_deg.z))
+	return Transform3D(Basis.from_euler(rot_rad) * Basis.from_scale(size), pos)
 
-	if add_collider:
-		var sb := StaticBody3D.new()
-		sb.collision_layer = 1
-		sb.collision_mask = 0
-		sb.position = pos
-		sb.rotation_degrees = rot_deg
-		var cs := CollisionShape3D.new()
-		var shape := BoxShape3D.new()
-		shape.size = size
-		cs.shape = shape
-		sb.add_child(cs)
-		parent.add_child(sb)
-	return mi
+
+func _queue_box(batches: Dictionary, key: String, mat: Material, size: Vector3, pos: Vector3, rot_deg: Vector3 = Vector3.ZERO) -> void:
+	if not batches.has(key):
+		var arr: Array[Transform3D] = []
+		batches[key] = {"mat": mat, "xforms": arr}
+	(batches[key]["xforms"] as Array[Transform3D]).append(_make_box_xform(size, pos, rot_deg))
+
+
+func _add_box_collider(body: StaticBody3D, size: Vector3, pos: Vector3, rot_deg: Vector3 = Vector3.ZERO) -> void:
+	var cs := CollisionShape3D.new()
+	var shape := BoxShape3D.new()
+	shape.size = size
+	cs.shape = shape
+	cs.position = pos
+	cs.rotation_degrees = rot_deg
+	body.add_child(cs)
+
+
+func _flush_multimesh(parent: Node3D, node_name: String, mesh: Mesh, mat: Material, xforms: Array[Transform3D]) -> MultiMeshInstance3D:
+	if xforms.is_empty():
+		return null
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = mesh
+	mm.instance_count = xforms.size()
+	for i in range(xforms.size()):
+		mm.set_instance_transform(i, xforms[i])
+	var mmi := MultiMeshInstance3D.new()
+	mmi.name = node_name
+	mmi.multimesh = mm
+	mmi.material_override = mat
+	parent.add_child(mmi)
+	return mmi
+
+
+func _flush_box_batches(parent: Node3D, batches: Dictionary) -> void:
+	for key: String in batches:
+		var entry: Dictionary = batches[key]
+		var mat: Material = entry["mat"]
+		var xforms: Array[Transform3D] = entry["xforms"]
+		_flush_multimesh(parent, "Batch_" + key, _unit_box_mesh, mat, xforms)
 
 
 func _build_ground_and_perimeter() -> void:
 	var slope_deg := rad_to_deg(RoadNetwork.get_slope_angle_x())
+	var slope_rot := Vector3(slope_deg, 0.0, 0.0)
 	var center_y := RoadNetwork.get_elevation(0.0, 0.0)
+
+	var batches: Dictionary = {}
+	var col_body := StaticBody3D.new()
+	col_body.name = "GroundAndPerimeterCollider"
+	col_body.collision_layer = 1
+	col_body.collision_mask = 0
+	add_child(col_body)
 
 	# Main tilted Almaty ground plane (exact slope matches RoadNetwork.get_elevation!)
 	var ground_mat := MaterialPalette.get_mat("ground_concrete", Color(0.56, 0.57, 0.55), 0.92)
 	var ground_size := Vector3(1100.0, 4.0, 1100.0)
-	_add_mesh_box(self, ground_size, Vector3(0.0, center_y - 2.0, 0.0), ground_mat, Vector3(slope_deg, 0.0, 0.0), true)
+	var ground_pos := Vector3(0.0, center_y - 2.0, 0.0)
+	_queue_box(batches, "ground_concrete", ground_mat, ground_size, ground_pos, slope_rot)
+	_add_box_collider(col_body, ground_size, ground_pos, slope_rot)
 
 	# Green surrounding foothills skirt outside playable boundary
 	var grass_mat := MaterialPalette.get_mat("outer_grass", Color(0.32, 0.46, 0.27), 0.95)
-	_add_mesh_box(self, Vector3(3400.0, 2.0, 3400.0), Vector3(0.0, center_y - 3.6, 200.0), grass_mat, Vector3(slope_deg, 0.0, 0.0), false)
+	_queue_box(batches, "outer_grass", grass_mat, Vector3(3400.0, 2.0, 3400.0), Vector3(0.0, center_y - 3.6, 200.0), slope_rot)
 
-	# Low perimeter guardrails at edges of playable city (+/- 465m) so cars don't fall off
+	# Low perimeter guardrails at edges of playable city (+/- 468m) so cars don't fall off
 	var wall_mat := MaterialPalette.get_mat("perimeter_wall", Color(0.45, 0.47, 0.50), 0.85)
 	var limit := RoadNetwork.CITY_HALF_SIZE + 8.0
-	_add_mesh_box(self, Vector3(limit * 2.0, 3.0, 2.0), Vector3(0.0, RoadNetwork.get_elevation(0.0, -limit) + 1.0, -limit), wall_mat, Vector3.ZERO, true)
-	_add_mesh_box(self, Vector3(limit * 2.0, 3.0, 2.0), Vector3(0.0, RoadNetwork.get_elevation(0.0, limit) + 1.0, limit), wall_mat, Vector3.ZERO, true)
-	_add_mesh_box(self, Vector3(2.0, 3.0, limit * 2.0), Vector3(-limit, center_y + 1.0, 0.0), wall_mat, Vector3(slope_deg, 0.0, 0.0), true)
-	_add_mesh_box(self, Vector3(2.0, 3.0, limit * 2.0), Vector3(limit, center_y + 1.0, 0.0), wall_mat, Vector3(slope_deg, 0.0, 0.0), true)
+	var walls := [
+		{"size": Vector3(limit * 2.0, 3.0, 2.0), "pos": Vector3(0.0, RoadNetwork.get_elevation(0.0, -limit) + 1.0, -limit), "rot": Vector3.ZERO},
+		{"size": Vector3(limit * 2.0, 3.0, 2.0), "pos": Vector3(0.0, RoadNetwork.get_elevation(0.0, limit) + 1.0, limit), "rot": Vector3.ZERO},
+		{"size": Vector3(2.0, 3.0, limit * 2.0), "pos": Vector3(-limit, center_y + 1.0, 0.0), "rot": slope_rot},
+		{"size": Vector3(2.0, 3.0, limit * 2.0), "pos": Vector3(limit, center_y + 1.0, 0.0), "rot": slope_rot},
+	]
+	for wspec in walls:
+		_queue_box(batches, "perimeter_wall", wall_mat, wspec["size"], wspec["pos"], wspec["rot"])
+		_add_box_collider(col_body, wspec["size"], wspec["pos"], wspec["rot"])
+
+	_flush_box_batches(self, batches)
 
 
 func _build_roads_and_markings() -> void:
@@ -70,43 +132,67 @@ func _build_roads_and_markings() -> void:
 	var median_mat := MaterialPalette.get_mat("median_green", Color(0.24, 0.50, 0.26), 0.88)
 
 	var slope_deg := rad_to_deg(RoadNetwork.get_slope_angle_x())
-	var span := RoadNetwork.CITY_HALF_SIZE * 2.0
+	var slope_rot := Vector3(slope_deg, 0.0, 0.0)
+	var half_span := RoadNetwork.CITY_HALF_SIZE
+	var span := half_span * 2.0
+	var batches: Dictionary = {}
+
+	# Precompute sorted North-South intersection gaps for Al-Farabi median & lane markings
+	var ns_gaps: Array[Vector2] = []
+	for ns in RoadNetwork.NS_AVENUES:
+		var nx: float = ns["x"]
+		var hw: float = float(ns["width"]) * 0.5 + 4.5
+		ns_gaps.append(Vector2(nx - hw, nx + hw))
+	ns_gaps.sort_custom(func(a: Vector2, b: Vector2) -> bool: return a.x < b.x)
 
 	# East-West Avenues (tilted along mountain slope so southern lanes never sink below ground)
-	var slope_rot := Vector3(slope_deg, 0.0, 0.0)
 	for ew in RoadNetwork.EW_AVENUES:
 		var z: float = ew["z"]
 		var w: float = ew["width"]
 		var y := RoadNetwork.get_elevation(0.0, z)
-		_add_mesh_box(roads_root, Vector3(span, 0.08, w), Vector3(0.0, y + 0.02, z), asphalt_mat, slope_rot)
+		_queue_box(batches, "asphalt", asphalt_mat, Vector3(span, 0.08, w), Vector3(0.0, y + 0.02, z), slope_rot)
 		# Double yellow centerline
 		var y_c_north := RoadNetwork.get_elevation(0.0, z - 0.22)
 		var y_c_south := RoadNetwork.get_elevation(0.0, z + 0.22)
-		_add_mesh_box(roads_root, Vector3(span, 0.09, 0.24), Vector3(0.0, y_c_north + 0.03, z - 0.22), line_yellow, slope_rot)
-		_add_mesh_box(roads_root, Vector3(span, 0.09, 0.24), Vector3(0.0, y_c_south + 0.03, z + 0.22), line_yellow, slope_rot)
-		# Al-Farabi signature wide boulevard divider
-		if ew["id"] == "al_farabi":
-			_add_mesh_box(roads_root, Vector3(span, 0.30, 2.0), Vector3(0.0, y + 0.14, z), median_mat, slope_rot)
+		_queue_box(batches, "line_yellow", line_yellow, Vector3(span, 0.09, 0.24), Vector3(0.0, y_c_north + 0.03, z - 0.22), slope_rot)
+		_queue_box(batches, "line_yellow", line_yellow, Vector3(span, 0.09, 0.24), Vector3(0.0, y_c_south + 0.03, z + 0.22), slope_rot)
 
-		# Dashed white lane lines
+		# Al-Farabi signature wide boulevard divider, segmented with clean gaps at every intersection
+		if ew["id"] == "al_farabi":
+			var cursor_x := -half_span
+			for gap in ns_gaps:
+				if gap.x > cursor_x + 1.0:
+					var seg_len := gap.x - cursor_x
+					var seg_mid := (cursor_x + gap.x) * 0.5
+					_queue_box(batches, "median_green", median_mat, Vector3(seg_len, 0.30, 2.0), Vector3(seg_mid, y + 0.14, z), slope_rot)
+				cursor_x = maxf(cursor_x, gap.y)
+			if cursor_x < half_span - 1.0:
+				var seg_len := half_span - cursor_x
+				var seg_mid := (cursor_x + half_span) * 0.5
+				_queue_box(batches, "median_green", median_mat, Vector3(seg_len, 0.30, 2.0), Vector3(seg_mid, y + 0.14, z), slope_rot)
+
+		# Dashed white lane lines (skipping intersections)
 		var z_lane_n := z - w * 0.25
 		var z_lane_s := z + w * 0.25
 		var y_lane_n := RoadNetwork.get_elevation(0.0, z_lane_n)
 		var y_lane_s := RoadNetwork.get_elevation(0.0, z_lane_s)
 		for dx in range(-440, 441, 22):
-			_add_mesh_box(roads_root, Vector3(7.0, 0.09, 0.18), Vector3(float(dx), y_lane_n + 0.03, z_lane_n), line_white, slope_rot)
-			_add_mesh_box(roads_root, Vector3(7.0, 0.09, 0.18), Vector3(float(dx), y_lane_s + 0.03, z_lane_s), line_white, slope_rot)
+			var dxf := float(dx)
+			if _near_ns_road(dxf, 5.0):
+				continue
+			_queue_box(batches, "line_white", line_white, Vector3(7.0, 0.09, 0.18), Vector3(dxf, y_lane_n + 0.03, z_lane_n), slope_rot)
+			_queue_box(batches, "line_white", line_white, Vector3(7.0, 0.09, 0.18), Vector3(dxf, y_lane_s + 0.03, z_lane_s), slope_rot)
 
 	# North-South Avenues (tilted along mountain slope)
 	var center_y := RoadNetwork.get_elevation(0.0, 0.0)
 	for ns in RoadNetwork.NS_AVENUES:
 		var x: float = ns["x"]
 		var w: float = ns["width"]
-		_add_mesh_box(roads_root, Vector3(w, 0.08, span), Vector3(x, center_y + 0.03, 0.0), asphalt_mat, slope_rot)
-		_add_mesh_box(roads_root, Vector3(0.24, 0.09, span), Vector3(x - 0.22, center_y + 0.04, 0.0), line_yellow, slope_rot)
-		_add_mesh_box(roads_root, Vector3(0.24, 0.09, span), Vector3(x + 0.22, center_y + 0.04, 0.0), line_yellow, slope_rot)
+		_queue_box(batches, "asphalt", asphalt_mat, Vector3(w, 0.08, span), Vector3(x, center_y + 0.03, 0.0), slope_rot)
+		_queue_box(batches, "line_yellow", line_yellow, Vector3(0.24, 0.09, span), Vector3(x - 0.22, center_y + 0.04, 0.0), slope_rot)
+		_queue_box(batches, "line_yellow", line_yellow, Vector3(0.24, 0.09, span), Vector3(x + 0.22, center_y + 0.04, 0.0), slope_rot)
 
-	# Crosswalk zebra stripes at every intersection
+	# Crosswalk zebra stripes at every intersection (batched into the same line_white MultiMesh)
 	for ew in RoadNetwork.EW_AVENUES:
 		for ns in RoadNetwork.NS_AVENUES:
 			var ix: float = ns["x"]
@@ -115,29 +201,46 @@ func _build_roads_and_markings() -> void:
 			for s in range(-3, 4):
 				var sz := iz + float(s) * 2.2
 				var sy := RoadNetwork.get_elevation(ix, sz)
-				_add_mesh_box(roads_root, Vector3(3.2, 0.09, 0.85), Vector3(ix - ns_w * 0.5 - 2.4, sy + 0.05, sz), line_white, slope_rot)
-				_add_mesh_box(roads_root, Vector3(3.2, 0.09, 0.85), Vector3(ix + ns_w * 0.5 + 2.4, sy + 0.05, sz), line_white, slope_rot)
+				_queue_box(batches, "line_white", line_white, Vector3(3.2, 0.09, 0.85), Vector3(ix - ns_w * 0.5 - 2.4, sy + 0.05, sz), slope_rot)
+				_queue_box(batches, "line_white", line_white, Vector3(3.2, 0.09, 0.85), Vector3(ix + ns_w * 0.5 + 2.4, sy + 0.05, sz), slope_rot)
+
+	_flush_box_batches(roads_root, batches)
 
 
-func _build_aryks_and_streetlamps() -> void:
-	var props_root := Node3D.new()
-	props_root.name = "AlmatyStreetProps"
-	add_child(props_root)
-
+func _build_aryks_and_streetlamps(batches: Dictionary, poplar_crowns: Array[Transform3D]) -> void:
 	var aryk_concrete := MaterialPalette.get_mat("aryk_concrete", Color(0.62, 0.64, 0.65), 0.85)
 	var aryk_water := MaterialPalette.get_mat("aryk_water", Color(0.22, 0.58, 0.72), 0.2)
 	var pole_mat := MaterialPalette.get_mat("lamp_pole", Color(0.24, 0.26, 0.30), 0.6, 0.4)
 	var bulb_mat := MaterialPalette.get_night_emissive_mat("lamp_bulb", Color(0.95, 0.92, 0.82), Color(1.0, 0.85, 0.52), 2.8, 0.2)
 	var trunk_mat := MaterialPalette.get_mat("poplar_trunk", Color(0.38, 0.29, 0.22), 0.95)
-	var leaf_mat := MaterialPalette.get_mat("poplar_leaf", Color(0.20, 0.48, 0.23), 0.88)
 
-	# Iconic Almaty арыки (concrete irrigation channels) + poplar trees + lamps along Dostyk & Abay
+	# Iconic Almaty арыки (concrete irrigation channels) along Dostyk, gapped cleanly at every EW avenue
 	var slope_deg := rad_to_deg(RoadNetwork.get_slope_angle_x())
-	var center_y := RoadNetwork.get_elevation(0.0, 0.0)
+	var slope_rot := Vector3(slope_deg, 0.0, 0.0)
+	var ew_gaps: Array[Vector2] = []
+	for ew in RoadNetwork.EW_AVENUES:
+		var ez: float = ew["z"]
+		var hw: float = float(ew["width"]) * 0.5 + 1.5
+		ew_gaps.append(Vector2(ez - hw, ez + hw))
+	ew_gaps.sort_custom(func(a: Vector2, b: Vector2) -> bool: return a.x < b.x)
+
 	for side: float in [-1.0, 1.0]:
 		var ax := 240.0 + side * 13.8
-		_add_mesh_box(props_root, Vector3(1.1, 0.22, 860.0), Vector3(ax, center_y + 0.05, 0.0), aryk_concrete, Vector3(slope_deg, 0.0, 0.0))
-		_add_mesh_box(props_root, Vector3(0.55, 0.24, 860.0), Vector3(ax, center_y + 0.06, 0.0), aryk_water, Vector3(slope_deg, 0.0, 0.0))
+		var cursor_z := -430.0
+		for gap in ew_gaps:
+			if gap.x > cursor_z + 1.0:
+				var seg_len := gap.x - cursor_z
+				var seg_mid := (cursor_z + gap.x) * 0.5
+				var seg_y := RoadNetwork.get_elevation(ax, seg_mid)
+				_queue_box(batches, "aryk_concrete", aryk_concrete, Vector3(1.1, 0.22, seg_len), Vector3(ax, seg_y + 0.05, seg_mid), slope_rot)
+				_queue_box(batches, "aryk_water", aryk_water, Vector3(0.55, 0.24, seg_len), Vector3(ax, seg_y + 0.06, seg_mid), slope_rot)
+			cursor_z = maxf(cursor_z, gap.y)
+		if cursor_z < 430.0 - 1.0:
+			var seg_len := 430.0 - cursor_z
+			var seg_mid := (cursor_z + 430.0) * 0.5
+			var seg_y := RoadNetwork.get_elevation(ax, seg_mid)
+			_queue_box(batches, "aryk_concrete", aryk_concrete, Vector3(1.1, 0.22, seg_len), Vector3(ax, seg_y + 0.05, seg_mid), slope_rot)
+			_queue_box(batches, "aryk_water", aryk_water, Vector3(0.55, 0.24, seg_len), Vector3(ax, seg_y + 0.06, seg_mid), slope_rot)
 
 	# Streetlamps & tall Almaty poplars (тополя) along main avenues
 	for ns in RoadNetwork.NS_AVENUES:
@@ -151,9 +254,9 @@ func _build_aryks_and_streetlamps() -> void:
 				var px := nx + side * hw
 				var py := RoadNetwork.get_elevation(px, zf)
 				if (z_step / 48) % 2 == 0:
-					_place_streetlamp(props_root, Vector3(px, py, zf), -side, pole_mat, bulb_mat)
+					_place_streetlamp(batches, Vector3(px, py, zf), -side, pole_mat, bulb_mat)
 				else:
-					_place_poplar_tree(props_root, Vector3(px + side * 1.4, py, zf), trunk_mat, leaf_mat)
+					_place_poplar_tree(batches, poplar_crowns, Vector3(px + side * 1.4, py, zf), trunk_mat)
 
 	for ew in RoadNetwork.EW_AVENUES:
 		var ez: float = ew["z"]
@@ -166,36 +269,33 @@ func _build_aryks_and_streetlamps() -> void:
 				var pz := ez + side * hw
 				var py := RoadNetwork.get_elevation(xf, pz)
 				if (x_step / 56) % 2 == 0:
-					_place_streetlamp(props_root, Vector3(xf, py, pz), 0.0, pole_mat, bulb_mat)
+					_place_streetlamp(batches, Vector3(xf, py, pz), 0.0, pole_mat, bulb_mat)
 				else:
-					_place_poplar_tree(props_root, Vector3(xf, py, pz + side * 1.5), trunk_mat, leaf_mat)
+					_place_poplar_tree(batches, poplar_crowns, Vector3(xf, py, pz + side * 1.5), trunk_mat)
 
 
-func _place_streetlamp(parent: Node3D, pos: Vector3, arm_dir_x: float, pole_mat: Material, bulb_mat: Material) -> void:
-	_add_mesh_box(parent, Vector3(0.28, 8.2, 0.28), pos + Vector3(0.0, 4.1, 0.0), pole_mat)
-	_add_mesh_box(parent, Vector3(1.8 if arm_dir_x != 0.0 else 0.5, 0.22, 0.5 if arm_dir_x != 0.0 else 1.8), pos + Vector3(arm_dir_x * 0.8, 8.2, 0.0), pole_mat)
-	_add_mesh_box(parent, Vector3(0.55, 0.22, 0.55), pos + Vector3(arm_dir_x * 1.5, 8.05, 0.0), bulb_mat)
+func _place_streetlamp(batches: Dictionary, pos: Vector3, arm_dir_x: float, pole_mat: Material, bulb_mat: Material) -> void:
+	_queue_box(batches, "lamp_pole", pole_mat, Vector3(0.28, 8.2, 0.28), pos + Vector3(0.0, 4.1, 0.0))
+	_queue_box(batches, "lamp_pole", pole_mat, Vector3(1.8 if arm_dir_x != 0.0 else 0.5, 0.22, 0.5 if arm_dir_x != 0.0 else 1.8), pos + Vector3(arm_dir_x * 0.8, 8.2, 0.0))
+	_queue_box(batches, "lamp_bulb", bulb_mat, Vector3(0.55, 0.22, 0.55), pos + Vector3(arm_dir_x * 1.5, 8.05, 0.0))
 
 
-func _place_poplar_tree(parent: Node3D, pos: Vector3, trunk_mat: Material, leaf_mat: Material) -> void:
+func _place_poplar_tree(batches: Dictionary, poplar_crowns: Array[Transform3D], pos: Vector3, trunk_mat: Material) -> void:
 	var h := _rng.randf_range(8.5, 13.5)
-	_add_mesh_box(parent, Vector3(0.55, 3.2, 0.55), pos + Vector3(0.0, 1.6, 0.0), trunk_mat)
-	var crown := MeshInstance3D.new()
-	var cyl := CylinderMesh.new()
-	cyl.top_radius = 0.45
-	cyl.bottom_radius = 2.1
-	cyl.height = h
-	cyl.radial_segments = 6
-	crown.mesh = cyl
-	crown.material_override = leaf_mat
-	crown.position = pos + Vector3(0.0, 3.0 + h * 0.5, 0.0)
-	parent.add_child(crown)
+	_queue_box(batches, "poplar_trunk", trunk_mat, Vector3(0.55, 3.2, 0.55), pos + Vector3(0.0, 1.6, 0.0))
+	poplar_crowns.append(Transform3D(Basis.from_scale(Vector3(1.0, h, 1.0)), pos + Vector3(0.0, 3.0 + h * 0.5, 0.0)))
 
 
-func _build_city_blocks() -> void:
+func _build_city_blocks(prop_batches: Dictionary, poplar_crowns: Array[Transform3D]) -> void:
 	var buildings_root := Node3D.new()
 	buildings_root.name = "CityBlocks"
 	add_child(buildings_root)
+
+	var col_body := StaticBody3D.new()
+	col_body.name = "CityBlocksCollider"
+	col_body.collision_layer = 1
+	col_body.collision_mask = 0
+	buildings_root.add_child(col_body)
 
 	var facade_colors: Array[Color] = [
 		Color(0.84, 0.76, 0.62), # Warm Soviet ochre
@@ -210,7 +310,7 @@ func _build_city_blocks() -> void:
 	var win_cool := MaterialPalette.get_night_emissive_mat("win_cool", Color(0.18, 0.32, 0.44), Color(0.62, 0.84, 1.0), 1.30, 0.2, 0.45)
 	var park_mat := MaterialPalette.get_mat("park_lawn", Color(0.26, 0.52, 0.28), 0.92)
 	var trunk_mat := MaterialPalette.get_mat("poplar_trunk", Color(0.38, 0.29, 0.22), 0.95)
-	var leaf_mat := MaterialPalette.get_mat("poplar_leaf", Color(0.20, 0.48, 0.23), 0.88)
+	var batches: Dictionary = {}
 
 	# Define grid intervals between roads (including outer rings)
 	var x_edges: Array[float] = [-445.0, -320.0, -160.0, 40.0, 240.0, 445.0]
@@ -234,12 +334,12 @@ func _build_city_blocks() -> void:
 				continue
 			if cx < -330.0:
 				# West of Esentai river -> scenic green belt & villas
-				_build_park_block(buildings_root, cx, cz, bw * 0.75, bd * 0.75, park_mat, trunk_mat, leaf_mat)
+				_build_park_block(batches, prop_batches, poplar_crowns, cx, cz, bw * 0.75, bd * 0.75, park_mat, trunk_mat)
 				continue
 
 			# Make a couple of central blocks leafy Almaty parks
 			if (bx == 2 and bz == 1) or (bx == 4 and bz == 3):
-				_build_park_block(buildings_root, cx, cz, bw * 0.88, bd * 0.88, park_mat, trunk_mat, leaf_mat)
+				_build_park_block(batches, prop_batches, poplar_crowns, cx, cz, bw * 0.88, bd * 0.88, park_mat, trunk_mat)
 				continue
 
 			# Populate block with 2x2 or 3x2 stylized Low-Poly Almaty buildings
@@ -260,29 +360,36 @@ func _build_city_blocks() -> void:
 					var d := clampf(cell_d * _rng.randf_range(0.56, 0.74), 14.0, 38.0)
 					var h := _rng.randf_range(24.0, 54.0) if is_business else _rng.randf_range(12.0, 28.0)
 					var col_idx := 5 if is_business else (_rng.randi() % 5)
-					var b_mat := MaterialPalette.get_mat("facade_%d" % col_idx, facade_colors[col_idx], 0.80)
+					var f_key := "facade_%d" % col_idx
+					var b_mat := MaterialPalette.get_mat(f_key, facade_colors[col_idx], 0.80)
+					var w_key := "win_cool" if is_business else "win_warm"
 					var w_mat := win_cool if is_business else win_warm
 					var py := RoadNetwork.get_elevation(px, pz)
 
 					# Building body embedded 2m into slope so zero floating corners
-					_add_mesh_box(buildings_root, Vector3(w, h + 2.0, d), Vector3(px, py + h * 0.5 - 1.0, pz), b_mat, Vector3.ZERO, true)
+					var body_size := Vector3(w, h + 2.0, d)
+					var body_pos := Vector3(px, py + h * 0.5 - 1.0, pz)
+					_queue_box(batches, f_key, b_mat, body_size, body_pos)
+					_add_box_collider(col_body, body_size, body_pos)
 					# Glowing window strip band (emissive at night)
 					var strip_h := h * 0.68
-					_add_mesh_box(buildings_root, Vector3(w + 0.25, strip_h, d * 0.76), Vector3(px, py + h * 0.55, pz), w_mat)
-					_add_mesh_box(buildings_root, Vector3(w * 0.76, strip_h, d + 0.25), Vector3(px, py + h * 0.55, pz), w_mat)
+					_queue_box(batches, w_key, w_mat, Vector3(w + 0.25, strip_h, d * 0.76), Vector3(px, py + h * 0.55, pz))
+					_queue_box(batches, w_key, w_mat, Vector3(w * 0.76, strip_h, d + 0.25), Vector3(px, py + h * 0.55, pz))
 					# Roof cornice
-					_add_mesh_box(buildings_root, Vector3(w + 0.7, 0.9, d + 0.7), Vector3(px, py + h + 0.35, pz), roof_mat)
+					_queue_box(batches, "roof_dark", roof_mat, Vector3(w + 0.7, 0.9, d + 0.7), Vector3(px, py + h + 0.35, pz))
+
+	_flush_box_batches(buildings_root, batches)
 
 
-func _build_park_block(parent: Node3D, cx: float, cz: float, w: float, d: float, park_mat: Material, trunk_mat: Material, leaf_mat: Material) -> void:
+func _build_park_block(block_batches: Dictionary, prop_batches: Dictionary, poplar_crowns: Array[Transform3D], cx: float, cz: float, w: float, d: float, park_mat: Material, trunk_mat: Material) -> void:
 	var py := RoadNetwork.get_elevation(cx, cz)
 	var slope_deg := rad_to_deg(RoadNetwork.get_slope_angle_x())
-	_add_mesh_box(parent, Vector3(w, 0.25, d), Vector3(cx, py + 0.08, cz), park_mat, Vector3(slope_deg, 0.0, 0.0))
+	_queue_box(block_batches, "park_lawn", park_mat, Vector3(w, 0.25, d), Vector3(cx, py + 0.08, cz), Vector3(slope_deg, 0.0, 0.0))
 	for _i in range(10):
 		var tx := cx + _rng.randf_range(-w * 0.42, w * 0.42)
 		var tz := cz + _rng.randf_range(-d * 0.42, d * 0.42)
 		var ty := RoadNetwork.get_elevation(tx, tz)
-		_place_poplar_tree(parent, Vector3(tx, ty, tz), trunk_mat, leaf_mat)
+		_place_poplar_tree(prop_batches, poplar_crowns, Vector3(tx, ty, tz), trunk_mat)
 
 
 func _overlaps_landmark(x: float, z: float) -> bool:

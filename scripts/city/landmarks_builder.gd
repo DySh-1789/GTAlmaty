@@ -1,13 +1,49 @@
 class_name LandmarksBuilder
 extends Node3D
 
+var _unit_box_mesh: BoxMesh = null
+
 
 func build_all() -> void:
+	_unit_box_mesh = BoxMesh.new()
+	_unit_box_mesh.size = Vector3.ONE
 	_build_hotel_kazakhstan(Vector3(294.0, RoadNetwork.get_elevation(294.0, -18.0), -18.0))
 	_build_republic_square(Vector3(140.0, RoadNetwork.get_elevation(140.0, 196.0), 196.0))
 	_build_esentai_complex(Vector3(-245.0, RoadNetwork.get_elevation(-245.0, 245.0), 245.0))
 	_build_esentai_river()
 	_build_trans_ili_alatau_mountains()
+
+
+func _make_xform(pos: Vector3, rot_deg: Vector3 = Vector3.ZERO, scale_vec: Vector3 = Vector3.ONE) -> Transform3D:
+	var rot_rad := Vector3(deg_to_rad(rot_deg.x), deg_to_rad(rot_deg.y), deg_to_rad(rot_deg.z))
+	return Transform3D(Basis.from_euler(rot_rad) * Basis.from_scale(scale_vec), pos)
+
+
+func _add_multimesh(parent: Node3D, node_name: String, mesh: Mesh, mat: Material, xforms: Array[Transform3D]) -> MultiMeshInstance3D:
+	if xforms.is_empty():
+		return null
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = mesh
+	mm.instance_count = xforms.size()
+	for i in range(xforms.size()):
+		mm.set_instance_transform(i, xforms[i])
+	var mmi := MultiMeshInstance3D.new()
+	mmi.name = node_name
+	mmi.multimesh = mm
+	mmi.material_override = mat
+	parent.add_child(mmi)
+	return mmi
+
+
+func _add_box_collider(body: StaticBody3D, size: Vector3, pos: Vector3, rot_deg: Vector3 = Vector3.ZERO) -> void:
+	var col := CollisionShape3D.new()
+	var shape := BoxShape3D.new()
+	shape.size = size
+	col.shape = shape
+	col.position = pos
+	col.rotation_degrees = rot_deg
+	body.add_child(col)
 
 
 func _add_box(parent: Node3D, size: Vector3, pos: Vector3, mat: Material, with_collision: bool = true, rot_deg: Vector3 = Vector3.ZERO) -> MeshInstance3D:
@@ -100,43 +136,50 @@ func _build_hotel_kazakhstan(origin: Vector3) -> void:
 	oval_body.add_child(oval_col)
 	root.add_child(oval_body)
 
-	# Vertical concrete ribs giving the iconic fluted facade silhouette
+	# Vertical concrete ribs giving the iconic fluted facade silhouette (batched)
+	var rib_mesh := BoxMesh.new()
+	rib_mesh.size = Vector3(1.7, tower_h + 1.5, 1.7)
+	var rib_xforms: Array[Transform3D] = []
 	for i in range(16):
 		var ang := float(i) * TAU / 16.0
 		var rx := cos(ang) * 19.2
 		var rz := sin(ang) * 11.4
-		_add_box(root, Vector3(1.7, tower_h + 1.5, 1.7), Vector3(rx, 8.0 + tower_h * 0.5, rz), cream_mat, false, Vector3(0.0, -rad_to_deg(ang), 0.0))
+		rib_xforms.append(_make_xform(Vector3(rx, 8.0 + tower_h * 0.5, rz), Vector3(0.0, -rad_to_deg(ang), 0.0)))
+	_add_multimesh(root, "HotelRibs", rib_mesh, cream_mat, rib_xforms)
 
-	# Horizontal floor bands
+	# Horizontal floor bands (batched)
+	var band_mesh := CylinderMesh.new()
+	band_mesh.top_radius = 13.4
+	band_mesh.bottom_radius = 13.4
+	band_mesh.height = 0.9
+	band_mesh.radial_segments = 16
+	var band_xforms: Array[Transform3D] = []
 	for f in range(1, 7):
 		var fy := 8.0 + float(f) * 10.2
-		var band := _add_cyl(root, 13.4, 13.4, 0.9, 16, Vector3(0.0, fy, 0.0), cream_mat, false)
-		band.scale = Vector3(1.47, 1.0, 0.88)
+		band_xforms.append(_make_xform(Vector3(0.0, fy, 0.0), Vector3.ZERO, Vector3(1.47, 1.0, 0.88)))
+	_add_multimesh(root, "HotelBands", band_mesh, cream_mat, band_xforms)
 
 	# Upper observatory ring
 	var top_y := 8.0 + tower_h
 	var cap := _add_cyl(root, 14.0, 13.2, 4.2, 16, Vector3(0.0, top_y + 2.0, 0.0), cream_mat, false)
 	cap.scale = Vector3(1.48, 1.0, 0.88)
 
-	# Iconic GOLDEN CROWN (Золотая корона)
+	# Iconic GOLDEN CROWN (Золотая корона, teeth batched)
 	var crown_ring := _add_cyl(root, 14.5, 14.0, 2.2, 16, Vector3(0.0, top_y + 5.0, 0.0), gold_mat, false)
 	crown_ring.scale = Vector3(1.48, 1.0, 0.88)
 
+	var tooth_mesh := CylinderMesh.new()
+	tooth_mesh.top_radius = 0.12
+	tooth_mesh.bottom_radius = 2.0
+	tooth_mesh.height = 8.5
+	tooth_mesh.radial_segments = 4
+	var tooth_xforms: Array[Transform3D] = []
 	for i in range(14):
 		var ang := float(i) * TAU / 14.0
 		var px := cos(ang) * 19.8
 		var pz := sin(ang) * 11.8
-		var tooth := MeshInstance3D.new()
-		var prism := CylinderMesh.new()
-		prism.top_radius = 0.12
-		prism.bottom_radius = 2.0
-		prism.height = 8.5
-		prism.radial_segments = 4
-		tooth.mesh = prism
-		tooth.material_override = gold_mat
-		tooth.position = Vector3(px, top_y + 9.2, pz)
-		tooth.rotation_degrees = Vector3(0.0, rad_to_deg(ang), 0.0)
-		root.add_child(tooth)
+		tooth_xforms.append(_make_xform(Vector3(px, top_y + 9.2, pz), Vector3(0.0, rad_to_deg(ang), 0.0)))
+	_add_multimesh(root, "GoldenCrownTeeth", tooth_mesh, gold_mat, tooth_xforms)
 
 
 ## 2. Площадь Республики, Монумент Независимости и Акимат Алматы
@@ -178,9 +221,13 @@ func _build_republic_square(origin: Vector3) -> void:
 	var ak_z := 34.0
 	_add_box(root, Vector3(88.0, 22.0, 24.0), Vector3(0.0, 11.0, ak_z), marble_mat, true)
 	_add_box(root, Vector3(78.0, 14.0, 24.6), Vector3(0.0, 12.0, ak_z), akimat_win, false)
-	# Vertical modernist facade fins across Akimat
+	# Vertical modernist facade fins across Akimat (batched)
+	var fin_mesh := BoxMesh.new()
+	fin_mesh.size = Vector3(1.1, 18.0, 1.6)
+	var fin_xforms: Array[Transform3D] = []
 	for i in range(-8, 9):
-		_add_box(root, Vector3(1.1, 18.0, 1.6), Vector3(float(i) * 4.5, 12.0, ak_z - 12.2), marble_mat, false)
+		fin_xforms.append(_make_xform(Vector3(float(i) * 4.5, 12.0, ak_z - 12.2)))
+	_add_multimesh(root, "AkimatFins", fin_mesh, marble_mat, fin_xforms)
 
 
 ## 3. Esentai Tower & Esentai Mall (Деловой центр на пр. Аль-Фараби)
@@ -203,10 +250,14 @@ func _build_esentai_complex(origin: Vector3) -> void:
 	# Iconic angled upper crown slices
 	_add_box(root, Vector3(24.0, 18.0, 22.0), Vector3(-16.0, 70.0, -6.0), glass_blue, true)
 	_add_box(root, Vector3(18.0, 16.0, 16.0), Vector3(-18.0, 82.0, -6.0), glass_blue, false, Vector3(0.0, 0.0, -14.0))
-	# Structural diagonal steel exo-ribs
+	# Structural steel exo-ribs (batched)
+	var exo_mesh := BoxMesh.new()
+	exo_mesh.size = Vector3(1.4, 78.0, 1.4)
+	var exo_xforms: Array[Transform3D] = []
 	for side: float in [-1.0, 1.0]:
-		_add_box(root, Vector3(1.4, 78.0, 1.4), Vector3(-16.0 + side * 14.0, 39.0, -19.2), steel_mat, false)
-		_add_box(root, Vector3(1.4, 78.0, 1.4), Vector3(-16.0 + side * 14.0, 39.0, 7.2), steel_mat, false)
+		exo_xforms.append(_make_xform(Vector3(-16.0 + side * 14.0, 39.0, -19.2)))
+		exo_xforms.append(_make_xform(Vector3(-16.0 + side * 14.0, 39.0, 7.2)))
+	_add_multimesh(root, "EsentaiExoRibs", exo_mesh, steel_mat, exo_xforms)
 	# Rooflight strips
 	_add_box(root, Vector3(20.0, 1.0, 1.2), Vector3(-17.0, 89.0, -6.0), accent_light, false, Vector3(0.0, 0.0, -14.0))
 
@@ -233,7 +284,14 @@ func _build_esentai_river() -> void:
 	# Water surface sits 4cm above ground (below the 6cm EW bridge asphalt)
 	_add_box(root, Vector3(12.0, 0.4, length), Vector3(river_x, center_y - 0.16, 0.0), water_mat, false, slope_rot)
 
-	# Split concrete embankments around every East-West avenue crossing so roads are not walled off
+	# Split concrete embankments around every East-West avenue crossing (batched visual + single StaticBody3D)
+	var bank_body := StaticBody3D.new()
+	bank_body.name = "RiverBanksCollider"
+	bank_body.collision_layer = 1
+	bank_body.collision_mask = 0
+	root.add_child(bank_body)
+	var bank_xforms: Array[Transform3D] = []
+
 	var gaps: Array[Vector2] = []
 	for ew in RoadNetwork.EW_AVENUES:
 		var ez: float = ew["z"]
@@ -247,21 +305,38 @@ func _build_esentai_river() -> void:
 			var seg_len := gap.x - cursor_z
 			var seg_mid := (cursor_z + gap.x) * 0.5
 			var seg_y := RoadNetwork.get_elevation(river_x, seg_mid)
-			_add_box(root, Vector3(2.2, 1.3, seg_len), Vector3(river_x - 6.8, seg_y + 0.4, seg_mid), bank_mat, true, slope_rot)
-			_add_box(root, Vector3(2.2, 1.3, seg_len), Vector3(river_x + 6.8, seg_y + 0.4, seg_mid), bank_mat, true, slope_rot)
+			var seg_size := Vector3(2.2, 1.3, seg_len)
+			var pos_l := Vector3(river_x - 6.8, seg_y + 0.4, seg_mid)
+			var pos_r := Vector3(river_x + 6.8, seg_y + 0.4, seg_mid)
+			bank_xforms.append(_make_xform(pos_l, slope_rot, seg_size))
+			bank_xforms.append(_make_xform(pos_r, slope_rot, seg_size))
+			_add_box_collider(bank_body, seg_size, pos_l, slope_rot)
+			_add_box_collider(bank_body, seg_size, pos_r, slope_rot)
 		# Bridge side guardrails along the north and south edges of the avenue crossing
 		var north_y := RoadNetwork.get_elevation(river_x, gap.x)
 		var south_y := RoadNetwork.get_elevation(river_x, gap.y)
-		_add_box(root, Vector3(15.8, 1.1, 0.8), Vector3(river_x, north_y + 0.45, gap.x - 0.4), bank_mat, true, slope_rot)
-		_add_box(root, Vector3(15.8, 1.1, 0.8), Vector3(river_x, south_y + 0.45, gap.y + 0.4), bank_mat, true, slope_rot)
+		var rail_size := Vector3(15.8, 1.1, 0.8)
+		var pos_n := Vector3(river_x, north_y + 0.45, gap.x - 0.4)
+		var pos_s := Vector3(river_x, south_y + 0.45, gap.y + 0.4)
+		bank_xforms.append(_make_xform(pos_n, slope_rot, rail_size))
+		bank_xforms.append(_make_xform(pos_s, slope_rot, rail_size))
+		_add_box_collider(bank_body, rail_size, pos_n, slope_rot)
+		_add_box_collider(bank_body, rail_size, pos_s, slope_rot)
 		cursor_z = maxf(cursor_z, gap.y)
 
 	if cursor_z < 460.0 - 1.0:
 		var seg_len := 460.0 - cursor_z
 		var seg_mid := (cursor_z + 460.0) * 0.5
 		var seg_y := RoadNetwork.get_elevation(river_x, seg_mid)
-		_add_box(root, Vector3(2.2, 1.3, seg_len), Vector3(river_x - 6.8, seg_y + 0.4, seg_mid), bank_mat, true, slope_rot)
-		_add_box(root, Vector3(2.2, 1.3, seg_len), Vector3(river_x + 6.8, seg_y + 0.4, seg_mid), bank_mat, true, slope_rot)
+		var seg_size := Vector3(2.2, 1.3, seg_len)
+		var pos_l := Vector3(river_x - 6.8, seg_y + 0.4, seg_mid)
+		var pos_r := Vector3(river_x + 6.8, seg_y + 0.4, seg_mid)
+		bank_xforms.append(_make_xform(pos_l, slope_rot, seg_size))
+		bank_xforms.append(_make_xform(pos_r, slope_rot, seg_size))
+		_add_box_collider(bank_body, seg_size, pos_l, slope_rot)
+		_add_box_collider(bank_body, seg_size, pos_r, slope_rot)
+
+	_add_multimesh(root, "RiverBanks", _unit_box_mesh, bank_mat, bank_xforms)
 
 
 ## 5. Горы Заилийского Алатау на южном горизонте (+Z)
@@ -274,49 +349,38 @@ func _build_trans_ili_alatau_mountains() -> void:
 	var rock_mat := MaterialPalette.get_mat("mt_rock", Color(0.32, 0.35, 0.42), 0.90)
 	var snow_mat := MaterialPalette.get_mat("mt_snow", Color(0.92, 0.96, 1.0), 0.55)
 
+	var unit_peak := CylinderMesh.new()
+	unit_peak.top_radius = 0.02
+	unit_peak.bottom_radius = 1.0
+	unit_peak.height = 1.0
+	unit_peak.radial_segments = 6
+
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1991016 # Deterministic iconic skyline every run!
 
-	# Front green foothills (Kok-Tobe / Medeu ridge silhouette)
+	# Front green foothills (Kok-Tobe / Medeu ridge silhouette, batched into 1 draw call)
+	var foothill_xforms: Array[Transform3D] = []
 	for i in range(18):
 		var mx := lerpf(-1300.0, 1300.0, float(i) / 17.0) + rng.randf_range(-40.0, 40.0)
 		var mz := rng.randf_range(620.0, 760.0)
 		var mh := rng.randf_range(95.0, 175.0)
 		var mr := rng.randf_range(135.0, 210.0)
-		_add_mountain_peak(root, Vector3(mx, 10.0, mz), mr, mh, foothill_mat, snow_mat, false)
+		var rot := Vector3(0.0, fmod(mx * 0.37, 60.0), 0.0)
+		foothill_xforms.append(_make_xform(Vector3(mx, 10.0 + mh * 0.5 - 12.0, mz), rot, Vector3(mr, mh, mr)))
+	_add_multimesh(root, "FoothillPeaks", unit_peak, foothill_mat, foothill_xforms)
 
-	# Massive rocky snow-capped Alatau main ridge (Большой Алматинский пик / Талгар)
+	# Massive rocky snow-capped Alatau main ridge (Большой Алматинский пик / Талгар, 2 draw calls)
+	var rock_xforms: Array[Transform3D] = []
+	var snow_xforms: Array[Transform3D] = []
 	for i in range(22):
 		var mx := lerpf(-1800.0, 1800.0, float(i) / 21.0) + rng.randf_range(-50.0, 50.0)
 		var mz := rng.randf_range(860.0, 1280.0)
 		var mh := rng.randf_range(240.0, 470.0)
 		var mr := rng.randf_range(185.0, 310.0)
-		_add_mountain_peak(root, Vector3(mx, 12.0, mz), mr, mh, rock_mat, snow_mat, true)
-
-
-func _add_mountain_peak(parent: Node3D, base_pos: Vector3, radius: float, height: float, body_mat: Material, snow_mat: Material, with_snow: bool) -> void:
-	var cone := MeshInstance3D.new()
-	var cm := CylinderMesh.new()
-	cm.top_radius = 4.0
-	cm.bottom_radius = radius
-	cm.height = height
-	cm.radial_segments = 6
-	cone.mesh = cm
-	cone.material_override = body_mat
-	cone.position = base_pos + Vector3(0.0, height * 0.5 - 12.0, 0.0)
-	cone.rotation_degrees = Vector3(0.0, fmod(base_pos.x * 0.37, 60.0), 0.0)
-	parent.add_child(cone)
-
-	if with_snow:
-		var snow_h := height * 0.44
-		var snow := MeshInstance3D.new()
-		var sm := CylinderMesh.new()
-		sm.top_radius = 3.5
-		sm.bottom_radius = radius * 0.46
-		sm.height = snow_h
-		sm.radial_segments = 6
-		snow.mesh = sm
-		snow.material_override = snow_mat
-		snow.position = base_pos + Vector3(0.0, height - snow_h * 0.5 - 11.2, 0.0)
-		snow.rotation_degrees = cone.rotation_degrees
-		parent.add_child(snow)
+		var rot := Vector3(0.0, fmod(mx * 0.37, 60.0), 0.0)
+		rock_xforms.append(_make_xform(Vector3(mx, 12.0 + mh * 0.5 - 12.0, mz), rot, Vector3(mr, mh, mr)))
+		var snow_h := mh * 0.44
+		var snow_r := mr * 0.46
+		snow_xforms.append(_make_xform(Vector3(mx, 12.0 + mh - snow_h * 0.5 - 11.2, mz), rot, Vector3(snow_r, snow_h, snow_r)))
+	_add_multimesh(root, "AlatauRockPeaks", unit_peak, rock_mat, rock_xforms)
+	_add_multimesh(root, "AlatauSnowCaps", unit_peak, snow_mat, snow_xforms)

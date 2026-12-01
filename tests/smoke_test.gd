@@ -153,7 +153,110 @@ func _run_tests() -> void:
 		MaterialPalette.get_night_emissive_mat("smoke_reconnect_test", Color.WHITE, Color.YELLOW, 1.0)
 		print("[PASS] MaterialPalette clear_cache() and signal reconnect verified")
 
+		# 13. Test health & damage system (on-foot vehicle hit + driving crash + lethal -> respawn)
+		var pl := player as PlayerController
+		GameState.health = GameState.max_health
+		pl._damage_cooldown = 0.0
+		pl.on_hit_by_vehicle(Vector3(0.0, 0.0, 12.0), 1500.0)
+		if not (GameState.health < GameState.max_health):
+			push_error("Player on_hit_by_vehicle() did not reduce GameState.health!")
+			errors += 1
+		else:
+			var hp_after_hit := GameState.health
+			GameState.current_vehicle = test_veh
+			test_veh.set_player_driven(true)
+			GameState.set_play_mode(GameState.PlayMode.DRIVING)
+			test_veh._crash_damage_cooldown = 0.0
+			test_veh._prev_velocity = Vector3(0.0, 0.0, 18.0) # ~65 km/h sudden stop
+			test_veh.linear_velocity = Vector3.ZERO
+			test_veh._physics_process(0.016)
+			if not (GameState.health < hp_after_hit):
+				push_error("High-speed vehicle crash did not apply damage to player!")
+				errors += 1
+			else:
+				print("[PASS] Health system active: on-foot hit (%.1f HP) & vehicle crash (%.1f HP)" % [hp_after_hit, GameState.health])
+			GameState.respawn_player()
+
+		# 14. Test TrafficAI lane lookahead (no 160m corner-cutting) & PoliceAI LOS through buildings
+		var ta_veh := VehicleFactory.spawn_vehicle("camry_70", Vector3(244.6, RoadNetwork.get_elevation(244.6, 0.0), 0.0), Vector3(0.0, 0.0, -1.0))
+		inst.add_child(ta_veh)
+		var ta := TrafficAI.new()
+		ta_veh.add_child(ta)
+		# Dostyk (x=240): satpayev node (240, 120) -> abay node (240, -80)
+		var n_sat := rn.get_nearest_node_id(Vector3(240.0, 0.0, 120.0))
+		var n_abay := rn.get_nearest_node_id(Vector3(240.0, 0.0, -80.0))
+		ta.setup(ta_veh, rn, n_sat, n_abay)
+		var steer_pt := ta._resolve_steer_target(ta_veh.global_position)
+		if Vector2(steer_pt.x - ta_veh.global_position.x, steer_pt.z - ta_veh.global_position.z).length() > 25.0:
+			push_error("TrafficAI lookahead targeted distant node instead of local lane point!")
+			errors += 1
+		else:
+			print("[PASS] TrafficAI uses local lane pure-pursuit lookahead (dist=%.1fm)" % Vector2(steer_pt.x - ta_veh.global_position.x, steer_pt.z - ta_veh.global_position.z).length())
+		ta_veh.queue_free()
+
+		var pa_veh := VehicleFactory.spawn_vehicle("police_cruiser", Vector3(240.0, RoadNetwork.get_elevation(240.0, -80.0), -80.0), Vector3(0.0, 0.0, 1.0))
+		inst.add_child(pa_veh)
+		var pa := PoliceAI.new()
+		pa_veh.add_child(pa)
+		pa.setup(pa_veh, rn, n_abay, n_sat)
+		var los_open := pa._has_clear_los(Vector3(240.0, RoadNetwork.get_elevation(240.0, -80.0), -80.0), Vector3(240.0, RoadNetwork.get_elevation(240.0, -30.0), -30.0))
+		var los_blocked := pa._has_clear_los(Vector3(260.0, RoadNetwork.get_elevation(260.0, -18.0), -18.0), Vector3(330.0, RoadNetwork.get_elevation(330.0, -18.0), -18.0)) # Through Hotel Kazakhstan
+		if not los_open or los_blocked:
+			push_error("PoliceAI LOS check unexpected: open=%s blocked=%s" % [str(los_open), str(los_blocked)])
+			errors += 1
+		else:
+			print("[PASS] PoliceAI LOS raycast detects buildings (open=true, through Hotel KZ=false)")
+		pa_veh.queue_free()
+
+		# 15. Test Al-Farabi median & Dostyk aryks have clean gaps at all intersections
+		var median_mmi := city.get_node_or_null("Roads/Batch_median_green") as MultiMeshInstance3D
+		var aryk_mmi := city.get_node_or_null("AlmatyStreetProps/Batch_aryk_concrete") as MultiMeshInstance3D
+		if median_mmi == null or median_mmi.multimesh.instance_count < 5:
+			push_error("Al-Farabi median is not segmented at intersections!")
+			errors += 1
+		elif aryk_mmi == null or aryk_mmi.multimesh.instance_count < 10:
+			push_error("Dostyk aryks are not segmented at intersections!")
+			errors += 1
+		else:
+			var median_overlap := false
+			for i in range(median_mmi.multimesh.instance_count):
+				var xf := median_mmi.multimesh.get_instance_transform(i)
+				var half_x := xf.basis.x.length() * 0.5
+				for ns in RoadNetwork.NS_AVENUES:
+					var nx: float = ns["x"]
+					var nhw: float = float(ns["width"]) * 0.5
+					if absf(xf.origin.x - nx) < half_x + nhw:
+						median_overlap = true
+			var aryk_overlap := false
+			for i in range(aryk_mmi.multimesh.instance_count):
+				var xf := aryk_mmi.multimesh.get_instance_transform(i)
+				var half_z := xf.basis.z.length() * 0.5
+				for ew in RoadNetwork.EW_AVENUES:
+					var ez: float = ew["z"]
+					var ehw: float = float(ew["width"]) * 0.5
+					if absf(xf.origin.z - ez) < half_z + ehw:
+						aryk_overlap = true
+			if median_overlap or aryk_overlap:
+				push_error("Intersection overlap detected: median=%s aryk=%s" % [str(median_overlap), str(aryk_overlap)])
+				errors += 1
+			else:
+				print("[PASS] Al-Farabi median (%d segs) & Dostyk aryks (%d segs) clear all intersections" % [median_mmi.multimesh.instance_count, aryk_mmi.multimesh.instance_count])
+
+		# 16. Test MultiMeshInstance3D draw-call reduction across CityGenerator + LandmarksBuilder
+		var counts := _count_render_nodes(city)
+		var lm_counts := _count_render_nodes(landmarks)
+		var total_mi: int = counts["mi"] + lm_counts["mi"]
+		var total_mmi: int = counts["mmi"] + lm_counts["mmi"]
+		var total_draw_nodes: int = total_mi + total_mmi
+		var total_instances: int = counts["instances"] + lm_counts["instances"]
+		if total_draw_nodes > 90 or total_mmi < 20 or total_instances < 1000:
+			push_error("MultiMesh batching check failed: draw_nodes=%d (MI=%d MMI=%d) instances=%d" % [total_draw_nodes, total_mi, total_mmi, total_instances])
+			errors += 1
+		else:
+			print("[PASS] MultiMesh batching active: %d draw nodes (%d MI + %d MMI) rendering %d batched instances" % [total_draw_nodes, total_mi, total_mmi, total_instances])
+
 		inst.queue_free()
+		await get_tree().process_frame
 
 	rn.free()
 	if errors == 0:
@@ -162,3 +265,20 @@ func _run_tests() -> void:
 	else:
 		push_error("=== SMOKE TEST FAILED WITH %d ERRORS ===" % errors)
 		get_tree().quit(1)
+
+
+func _count_render_nodes(node: Node) -> Dictionary:
+	var res := {"mi": 0, "mmi": 0, "instances": 0}
+	if node is MeshInstance3D:
+		res["mi"] += 1
+	elif node is MultiMeshInstance3D:
+		res["mmi"] += 1
+		var mm := (node as MultiMeshInstance3D).multimesh
+		if mm != null:
+			res["instances"] += mm.instance_count
+	for child in node.get_children():
+		var sub := _count_render_nodes(child)
+		res["mi"] += sub["mi"]
+		res["mmi"] += sub["mmi"]
+		res["instances"] += sub["instances"]
+	return res

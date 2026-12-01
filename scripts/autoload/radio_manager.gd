@@ -74,6 +74,10 @@ func _ready() -> void:
 	GameState.mode_changed.connect(_on_mode_changed)
 
 
+func _exit_tree() -> void:
+	_stop_all()
+
+
 func _process(delta: float) -> void:
 	if not is_in_vehicle:
 		return

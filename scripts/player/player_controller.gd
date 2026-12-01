@@ -17,6 +17,8 @@ var col_shape: CollisionShape3D = null
 var _anim_time: float = 0.0
 var _nearest_vehicle: BaseVehicle = null
 var _interact_cooldown: float = 0.0
+var _damage_cooldown: float = 0.0
+var _peak_fall_speed: float = 0.0
 
 
 func _ready() -> void:
@@ -74,13 +76,31 @@ func _add_limb(parent: Node3D, size: Vector3, pos: Vector3, mat: Material) -> Me
 func teleport_on_foot(pos: Vector3) -> void:
 	global_position = pos
 	velocity = Vector3.ZERO
+	_peak_fall_speed = 0.0
 	visible = true
 	col_shape.disabled = false
+
+
+func on_hit_by_vehicle(impact_vel: Vector3, attacker_mass: float = 1500.0) -> void:
+	if GameState.play_mode != GameState.PlayMode.ON_FOOT or _damage_cooldown > 0.0:
+		return
+	var spd_kmh := impact_vel.length() * 3.6
+	if spd_kmh < 12.0:
+		return
+	_damage_cooldown = 0.85
+	var mass_mult := clampf(attacker_mass / 1500.0, 0.85, 1.55)
+	var dmg := clampf((spd_kmh - 10.0) * 0.9 * mass_mult, 8.0, 65.0)
+	var flat_vel := Vector3(impact_vel.x, 0.0, impact_vel.z)
+	var push_dir := flat_vel.normalized() if flat_vel.length_squared() > 0.01 else Vector3.BACK
+	velocity = push_dir * clampf(impact_vel.length() * 0.65, 5.0, 12.0) + Vector3(0.0, 4.0, 0.0)
+	GameState.apply_damage(dmg, "СБИТ МАШИНОЙ")
 
 
 func _physics_process(delta: float) -> void:
 	if _interact_cooldown > 0.0:
 		_interact_cooldown -= delta
+	if _damage_cooldown > 0.0:
+		_damage_cooldown -= delta
 
 	if GameState.play_mode == GameState.PlayMode.BUSTED:
 		GameState.set_interact_prompt("")
@@ -111,11 +131,18 @@ func _process_driving_mode() -> void:
 
 
 func _process_on_foot(delta: float) -> void:
-	# Gravity
+	# Gravity & fall damage tracking
 	if not is_on_floor():
 		velocity.y -= GRAVITY * delta
-	elif Input.is_action_just_pressed("jump"):
-		velocity.y = JUMP_VELOCITY
+		_peak_fall_speed = minf(_peak_fall_speed, velocity.y)
+	else:
+		if _peak_fall_speed < -13.0 and _damage_cooldown <= 0.0:
+			_damage_cooldown = 0.6
+			var fall_dmg := clampf((-_peak_fall_speed - 12.0) * 4.0, 5.0, 60.0)
+			GameState.apply_damage(fall_dmg, "ПОТРАЧЕНО")
+		_peak_fall_speed = 0.0
+		if Input.is_action_just_pressed("jump"):
+			velocity.y = JUMP_VELOCITY
 
 	# Camera-relative movement
 	var input_vec := Vector2(
@@ -146,6 +173,15 @@ func _process_on_foot(delta: float) -> void:
 		_reset_limbs(delta)
 
 	move_and_slide()
+
+	# Check vehicle slide impacts while on foot
+	for i in range(get_slide_collision_count()):
+		var collider := get_slide_collision(i).get_collider()
+		if collider is BaseVehicle:
+			var veh := collider as BaseVehicle
+			if not veh.is_player_controlled:
+				on_hit_by_vehicle(veh.linear_velocity, veh.mass)
+				break
 
 	# Keep inside playable city bounds
 	var lim := RoadNetwork.CITY_HALF_SIZE
@@ -179,6 +215,7 @@ func _find_nearest_vehicle() -> BaseVehicle:
 
 func _enter_vehicle(v: BaseVehicle) -> void:
 	_interact_cooldown = 0.35
+	_peak_fall_speed = 0.0
 	visible = false
 	col_shape.disabled = true
 	velocity = Vector3.ZERO

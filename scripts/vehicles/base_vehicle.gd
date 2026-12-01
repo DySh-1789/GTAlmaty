@@ -43,6 +43,8 @@ var _headlight_mat_off: StandardMaterial3D = null
 var _taillight_mat_idle: StandardMaterial3D = null
 var _taillight_mat_brake: StandardMaterial3D = null
 var _impact_cooldown: float = 0.0
+var _crash_damage_cooldown: float = 0.0
+var _prev_velocity: Vector3 = Vector3.ZERO
 
 
 func _ready() -> void:
@@ -61,6 +63,12 @@ func _ready() -> void:
 	_on_night_changed(TimeOfDayManager.is_night)
 
 	_setup_audio()
+
+
+func _exit_tree() -> void:
+	if _audio_player != null and _audio_player.playing:
+		_audio_player.stop()
+	_audio_pb = null
 
 
 func _setup_audio() -> void:
@@ -87,6 +95,8 @@ func get_forward_speed_mps() -> float:
 func set_player_driven(active: bool) -> void:
 	is_player_controlled = active
 	if active:
+		_prev_velocity = linear_velocity
+		_crash_damage_cooldown = 0.25
 		if has_npc_driver:
 			has_npc_driver = false
 			if is_police:
@@ -153,6 +163,8 @@ func get_exit_position() -> Vector3:
 func _physics_process(delta: float) -> void:
 	if _impact_cooldown > 0.0:
 		_impact_cooldown -= delta
+	if _crash_damage_cooldown > 0.0:
+		_crash_damage_cooldown -= delta
 
 	var throttle_in := 0.0
 	var steer_in := 0.0
@@ -161,6 +173,15 @@ func _physics_process(delta: float) -> void:
 	_horn_active = false
 
 	if is_player_controlled and GameState.play_mode == GameState.PlayMode.DRIVING:
+		# Apply crash damage on sudden high-speed horizontal deceleration (wall/car collision)
+		var prev_flat := Vector2(_prev_velocity.x, _prev_velocity.z)
+		var curr_flat := Vector2(linear_velocity.x, linear_velocity.z)
+		var dv_kmh := (prev_flat - curr_flat).length() * 3.6
+		if _crash_damage_cooldown <= 0.0 and dv_kmh >= 42.0:
+			_crash_damage_cooldown = 1.0
+			var crash_dmg := clampf((dv_kmh - 35.0) * 0.45, 6.0, 48.0)
+			GameState.apply_damage(crash_dmg, "ТЯЖЁЛОЕ ДТП")
+
 		var fwd := Input.get_action_strength("move_forward")
 		var back := Input.get_action_strength("move_back")
 		var left := Input.get_action_strength("move_left")
@@ -198,6 +219,7 @@ func _physics_process(delta: float) -> void:
 		steering = 0.0
 		_update_lights_and_sirens(delta, false)
 		_update_vehicle_audio(delta, 0.0)
+		_prev_velocity = linear_velocity
 		return
 
 	var speed_kmh := get_speed_kmh()
@@ -232,6 +254,7 @@ func _physics_process(delta: float) -> void:
 
 	_update_lights_and_sirens(delta, brake_in > 0.1 or is_handbraking)
 	_update_vehicle_audio(delta, speed_ratio)
+	_prev_velocity = linear_velocity
 
 
 func _update_lights_and_sirens(delta: float, braking: bool) -> void:
@@ -307,14 +330,20 @@ func _update_vehicle_audio(_delta: float, speed_ratio: float) -> void:
 
 
 func _on_body_entered(body: Node) -> void:
-	if not is_player_controlled or _impact_cooldown > 0.0:
+	if not is_player_controlled:
+		if body.is_in_group("player") and body.has_method("on_hit_by_vehicle"):
+			var hit_vel := _prev_velocity if _prev_velocity.length_squared() > linear_velocity.length_squared() else linear_velocity
+			body.on_hit_by_vehicle(hit_vel, mass)
 		return
-	var spd := get_speed_kmh()
+	if _impact_cooldown > 0.0:
+		return
+	var spd := maxf(get_speed_kmh(), _prev_velocity.length() * 3.6)
 	if body is BaseVehicle and (body as BaseVehicle).is_police and spd > 22.0:
 		_impact_cooldown = 2.0
 		WantedManager.add_heat(135.0, "Таран патруля Жол Полициясы")
 	elif body.is_in_group("pedestrians") and spd > 14.0:
 		_impact_cooldown = 1.0
 		if body.has_method("on_hit_by_vehicle"):
-			body.on_hit_by_vehicle(linear_velocity)
+			var impact_v := _prev_velocity if _prev_velocity.length_squared() > linear_velocity.length_squared() else linear_velocity
+			body.on_hit_by_vehicle(impact_v)
 		WantedManager.add_heat(115.0, "Наезд на пешехода")
