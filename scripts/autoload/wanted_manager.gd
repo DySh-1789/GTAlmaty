@@ -39,6 +39,7 @@ func _process(delta: float) -> void:
 			if new_stars != wanted_stars:
 				wanted_stars = new_stars
 				if wanted_stars == 0:
+					heat = 0.0
 					is_cooling_down = false
 					GameState.status_banner.emit("РОЗЫСК СНЯТ", "Вы оторвались от Жол Полициясы", Color(0.45, 0.92, 0.55))
 				wanted_changed.emit(wanted_stars, is_cooling_down)

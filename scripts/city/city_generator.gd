@@ -72,44 +72,51 @@ func _build_roads_and_markings() -> void:
 	var slope_deg := rad_to_deg(RoadNetwork.get_slope_angle_x())
 	var span := RoadNetwork.CITY_HALF_SIZE * 2.0
 
-	# East-West Avenues
+	# East-West Avenues (tilted along mountain slope so southern lanes never sink below ground)
+	var slope_rot := Vector3(slope_deg, 0.0, 0.0)
 	for ew in RoadNetwork.EW_AVENUES:
 		var z: float = ew["z"]
 		var w: float = ew["width"]
 		var y := RoadNetwork.get_elevation(0.0, z)
-		_add_mesh_box(roads_root, Vector3(span, 0.08, w), Vector3(0.0, y + 0.02, z), asphalt_mat)
+		_add_mesh_box(roads_root, Vector3(span, 0.08, w), Vector3(0.0, y + 0.02, z), asphalt_mat, slope_rot)
 		# Double yellow centerline
-		_add_mesh_box(roads_root, Vector3(span, 0.09, 0.24), Vector3(0.0, y + 0.03, z - 0.22), line_yellow)
-		_add_mesh_box(roads_root, Vector3(span, 0.09, 0.24), Vector3(0.0, y + 0.03, z + 0.22), line_yellow)
+		var y_c_north := RoadNetwork.get_elevation(0.0, z - 0.22)
+		var y_c_south := RoadNetwork.get_elevation(0.0, z + 0.22)
+		_add_mesh_box(roads_root, Vector3(span, 0.09, 0.24), Vector3(0.0, y_c_north + 0.03, z - 0.22), line_yellow, slope_rot)
+		_add_mesh_box(roads_root, Vector3(span, 0.09, 0.24), Vector3(0.0, y_c_south + 0.03, z + 0.22), line_yellow, slope_rot)
 		# Al-Farabi signature wide boulevard divider
 		if ew["id"] == "al_farabi":
-			_add_mesh_box(roads_root, Vector3(span, 0.30, 2.0), Vector3(0.0, y + 0.14, z), median_mat)
+			_add_mesh_box(roads_root, Vector3(span, 0.30, 2.0), Vector3(0.0, y + 0.14, z), median_mat, slope_rot)
 
 		# Dashed white lane lines
+		var z_lane_n := z - w * 0.25
+		var z_lane_s := z + w * 0.25
+		var y_lane_n := RoadNetwork.get_elevation(0.0, z_lane_n)
+		var y_lane_s := RoadNetwork.get_elevation(0.0, z_lane_s)
 		for dx in range(-440, 441, 22):
-			_add_mesh_box(roads_root, Vector3(7.0, 0.09, 0.18), Vector3(float(dx), y + 0.03, z - w * 0.25), line_white)
-			_add_mesh_box(roads_root, Vector3(7.0, 0.09, 0.18), Vector3(float(dx), y + 0.03, z + w * 0.25), line_white)
+			_add_mesh_box(roads_root, Vector3(7.0, 0.09, 0.18), Vector3(float(dx), y_lane_n + 0.03, z_lane_n), line_white, slope_rot)
+			_add_mesh_box(roads_root, Vector3(7.0, 0.09, 0.18), Vector3(float(dx), y_lane_s + 0.03, z_lane_s), line_white, slope_rot)
 
 	# North-South Avenues (tilted along mountain slope)
 	var center_y := RoadNetwork.get_elevation(0.0, 0.0)
 	for ns in RoadNetwork.NS_AVENUES:
 		var x: float = ns["x"]
 		var w: float = ns["width"]
-		_add_mesh_box(roads_root, Vector3(w, 0.08, span), Vector3(x, center_y + 0.03, 0.0), asphalt_mat, Vector3(slope_deg, 0.0, 0.0))
-		_add_mesh_box(roads_root, Vector3(0.24, 0.09, span), Vector3(x - 0.22, center_y + 0.04, 0.0), line_yellow, Vector3(slope_deg, 0.0, 0.0))
-		_add_mesh_box(roads_root, Vector3(0.24, 0.09, span), Vector3(x + 0.22, center_y + 0.04, 0.0), line_yellow, Vector3(slope_deg, 0.0, 0.0))
+		_add_mesh_box(roads_root, Vector3(w, 0.08, span), Vector3(x, center_y + 0.03, 0.0), asphalt_mat, slope_rot)
+		_add_mesh_box(roads_root, Vector3(0.24, 0.09, span), Vector3(x - 0.22, center_y + 0.04, 0.0), line_yellow, slope_rot)
+		_add_mesh_box(roads_root, Vector3(0.24, 0.09, span), Vector3(x + 0.22, center_y + 0.04, 0.0), line_yellow, slope_rot)
 
 	# Crosswalk zebra stripes at every intersection
 	for ew in RoadNetwork.EW_AVENUES:
 		for ns in RoadNetwork.NS_AVENUES:
 			var ix: float = ns["x"]
 			var iz: float = ew["z"]
-			var ew_w: float = ew["width"]
 			var ns_w: float = ns["width"]
-			var iy := RoadNetwork.get_elevation(ix, iz)
 			for s in range(-3, 4):
-				_add_mesh_box(roads_root, Vector3(3.2, 0.09, 0.85), Vector3(ix - ns_w * 0.5 - 2.4, iy + 0.05, iz + float(s) * 2.2), line_white)
-				_add_mesh_box(roads_root, Vector3(3.2, 0.09, 0.85), Vector3(ix + ns_w * 0.5 + 2.4, iy + 0.05, iz + float(s) * 2.2), line_white)
+				var sz := iz + float(s) * 2.2
+				var sy := RoadNetwork.get_elevation(ix, sz)
+				_add_mesh_box(roads_root, Vector3(3.2, 0.09, 0.85), Vector3(ix - ns_w * 0.5 - 2.4, sy + 0.05, sz), line_white, slope_rot)
+				_add_mesh_box(roads_root, Vector3(3.2, 0.09, 0.85), Vector3(ix + ns_w * 0.5 + 2.4, sy + 0.05, sz), line_white, slope_rot)
 
 
 func _build_aryks_and_streetlamps() -> void:
@@ -282,8 +289,8 @@ func _overlaps_landmark(x: float, z: float) -> bool:
 	# Hotel Kazakhstan zone
 	if Vector2(x - 294.0, z + 18.0).length() < 66.0:
 		return true
-	# Republic Square zone
-	if absf(x - 40.0) < 88.0 and absf(z - 185.0) < 72.0:
+	# Republic Square zone (between Nazarbayev Ave & Dostyk Ave, south of Satpayev)
+	if absf(x - 140.0) < 88.0 and absf(z - 196.0) < 82.0:
 		return true
 	# Esentai Tower & Mall zone
 	if Vector2(x + 245.0, z - 245.0).length() < 76.0:

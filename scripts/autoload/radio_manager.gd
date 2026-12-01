@@ -75,11 +75,11 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
-	if Input.is_action_just_pressed("radio_next"):
-		next_station()
-
 	if not is_in_vehicle:
 		return
+
+	if Input.is_action_just_pressed("radio_next"):
+		next_station()
 
 	var station := STATIONS[current_station_index]
 	if station["style"] == "off" or _using_custom_track:
@@ -152,26 +152,70 @@ func _on_custom_track_finished() -> void:
 
 
 func _scan_custom_tracks() -> void:
+	var exe_dir := OS.get_executable_path().get_base_dir()
 	for st in STATIONS:
 		var sid: String = st["id"]
 		if sid == "off":
 			continue
-		var dir_path := "res://assets/audio/radio/%s" % sid
-		var dir := DirAccess.open(dir_path)
-		if dir == null:
-			continue
 		var list: Array = []
-		dir.list_dir_begin()
-		var fname := dir.get_next()
-		while fname != "":
-			if not dir.current_is_dir() and (fname.ends_with(".ogg") or fname.ends_with(".mp3") or fname.ends_with(".wav")):
-				var res := load(dir_path + "/" + fname)
-				if res is AudioStream:
-					list.append(res)
-			fname = dir.get_next()
-		dir.list_dir_end()
+		var seen: Dictionary = {}
+
+		# 1. Bundled res:// tracks (handles both editor files and exported .import entries)
+		var res_dir_path := "res://assets/audio/radio/%s" % sid
+		var res_dir := DirAccess.open(res_dir_path)
+		if res_dir != null:
+			res_dir.list_dir_begin()
+			var fname := res_dir.get_next()
+			while fname != "":
+				if not res_dir.current_is_dir():
+					var clean_name := fname.trim_suffix(".import") if fname.ends_with(".import") else fname
+					var key := clean_name.to_lower()
+					if not seen.has(key) and (key.ends_with(".ogg") or key.ends_with(".mp3") or key.ends_with(".wav")):
+						seen[key] = true
+						var res := load(res_dir_path + "/" + clean_name)
+						if res is AudioStream:
+							list.append(res)
+				fname = res_dir.get_next()
+			res_dir.list_dir_end()
+
+		# 2. External folders usable with exported builds (next to executable & user://)
+		var ext_dirs: Array[String] = [
+			exe_dir.path_join("assets/audio/radio/" + sid),
+			ProjectSettings.globalize_path("user://radio/" + sid),
+		]
+		for ext_path in ext_dirs:
+			var ext_dir := DirAccess.open(ext_path)
+			if ext_dir == null:
+				continue
+			ext_dir.list_dir_begin()
+			var efname := ext_dir.get_next()
+			while efname != "":
+				if not ext_dir.current_is_dir():
+					var ekey := efname.to_lower()
+					if not seen.has(ekey):
+						var full_path := ext_path.path_join(efname)
+						var stream := _load_external_audio(full_path)
+						if stream != null:
+							seen[ekey] = true
+							list.append(stream)
+				efname = ext_dir.get_next()
+			ext_dir.list_dir_end()
+
 		if list.size() > 0:
 			_custom_tracks[sid] = list
+
+
+func _load_external_audio(full_path: String) -> AudioStream:
+	var lower := full_path.to_lower()
+	if lower.ends_with(".ogg"):
+		return AudioStreamOggVorbis.load_from_file(full_path)
+	if lower.ends_with(".mp3"):
+		var bytes := FileAccess.get_file_as_bytes(full_path)
+		if bytes.size() > 0:
+			var mp3 := AudioStreamMP3.new()
+			mp3.data = bytes
+			return mp3
+	return null
 
 
 func _fill_synth_buffer(station: Dictionary, _delta: float) -> void:

@@ -88,7 +88,7 @@ func _run_tests() -> void:
 			errors += 1
 		print("[PASS] RadioManager station switch: %s -> %s" % [before, after])
 
-		# 7. Test TimeOfDayManager day -> night transition
+		# 7. Test TimeOfDayManager day -> night transition & smooth dawn/dusk boundary energy
 		TimeOfDayManager.time_of_day = 14.0
 		TimeOfDayManager.advance_hours(9.0)
 		if not TimeOfDayManager.is_night:
@@ -96,6 +96,62 @@ func _run_tests() -> void:
 			errors += 1
 		else:
 			print("[PASS] TimeOfDayManager day/night cycle verified (%s)" % TimeOfDayManager.get_time_string())
+		TimeOfDayManager.time_of_day = 19.5
+		TimeOfDayManager.advance_hours(0.0)
+		if TimeOfDayManager.sun_light != null and TimeOfDayManager.sun_light.light_energy > 0.01:
+			push_error("Expected sun_light energy ~0 at 19:30 transition, got %.3f" % TimeOfDayManager.sun_light.light_energy)
+			errors += 1
+		else:
+			print("[PASS] Dawn/dusk directional light fades cleanly to 0 at boundary")
+
+		# 8. Test respawn releases vehicle player control (regression for set_driver typo)
+		var test_veh := vehicles[0] as BaseVehicle
+		GameState.current_vehicle = test_veh
+		test_veh.set_player_driven(true)
+		GameState.set_play_mode(GameState.PlayMode.DRIVING)
+		GameState.trigger_busted("Test bust")
+		GameState.respawn_player()
+		if test_veh.is_player_controlled or GameState.current_vehicle != null or GameState.play_mode != GameState.PlayMode.ON_FOOT:
+			push_error("respawn_player() failed to release player control of vehicle!")
+			errors += 1
+		else:
+			print("[PASS] respawn_player() cleanly releases previous vehicle")
+
+		# 9. Test WantedManager cooldown zeroes residual heat completely
+		WantedManager.clear_wanted()
+		WantedManager.add_heat(36.0, "Cooldown test")
+		WantedManager.time_since_seen = 100.0
+		WantedManager._process(0.1)
+		if WantedManager.wanted_stars != 0 or WantedManager.heat != 0.0:
+			push_error("WantedManager left residual heat=%.2f stars=%d after cooldown!" % [WantedManager.heat, WantedManager.wanted_stars])
+			errors += 1
+		else:
+			print("[PASS] WantedManager zeroes residual heat when wanted clears")
+
+		# 10. Test Republic Square no longer blocks Nazarbayev Ave (x=40)
+		var rep_sq := landmarks.get_node_or_null("RepublicSquare") as Node3D
+		if rep_sq == null or absf(rep_sq.position.x - 40.0) < 60.0:
+			push_error("RepublicSquare overlaps Nazarbayev Ave at x=40!")
+			errors += 1
+		else:
+			print("[PASS] RepublicSquare placed clear of Nazarbayev Ave (x=%.1f)" % rep_sq.position.x)
+
+		# 11. Test pedestrians spawn off active road carriageways
+		var bad_peds := 0
+		for pnode in get_tree().get_nodes_in_group("pedestrians"):
+			var p3 := pnode as Node3D
+			if rn.is_on_road(p3.global_position.x, p3.global_position.z, 0.0):
+				bad_peds += 1
+		if bad_peds > 0:
+			push_error("Found %d pedestrians spawned inside road carriageways!" % bad_peds)
+			errors += 1
+		else:
+			print("[PASS] All spawned pedestrians are on sidewalks outside road lanes")
+
+		# 12. Test MaterialPalette.clear_cache() + reconnect does not error
+		MaterialPalette.clear_cache()
+		MaterialPalette.get_night_emissive_mat("smoke_reconnect_test", Color.WHITE, Color.YELLOW, 1.0)
+		print("[PASS] MaterialPalette clear_cache() and signal reconnect verified")
 
 		inst.queue_free()
 

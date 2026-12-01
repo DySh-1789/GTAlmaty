@@ -36,6 +36,7 @@ var _horn_active: bool = false
 var _audio_player: AudioStreamPlayer3D = null
 var _audio_pb: AudioStreamGeneratorPlayback = null
 var _audio_phase: float = 0.0
+var _horn_phase: float = 0.0
 var _siren_phase: float = 0.0
 var _headlight_mat_on: StandardMaterial3D = null
 var _headlight_mat_off: StandardMaterial3D = null
@@ -103,14 +104,50 @@ func set_player_driven(active: bool) -> void:
 		brake = base_brake_force * 0.45
 		steering = 0.0
 		is_handbraking = false
+		for rw in rear_wheels:
+			rw.wheel_friction_slip = base_grip
+		if not (is_police and siren_active) and _audio_player != null and _audio_player.playing:
+			_audio_player.stop()
+			_audio_pb = null
 
 
 func get_exit_position() -> Vector3:
-	# Exit on driver's left side (+X in +Z-forward coordinates)
-	var left_dir := global_transform.basis.x.normalized()
-	var pos := global_position + left_dir * (body_half_width + 1.35) + Vector3(0.0, 0.6, 0.0)
-	pos.y = maxf(pos.y, RoadNetwork.get_elevation(pos.x, pos.z) + 0.9)
-	return pos
+	# Prefer driver's left (+X), then passenger's right (-X), behind (-Z), ahead (+Z), avoiding solid walls
+	var side_dist := body_half_width + 1.35
+	var raw_dirs: Array[Vector3] = [
+		global_transform.basis.x,
+		-global_transform.basis.x,
+		-global_transform.basis.z,
+		global_transform.basis.z,
+	]
+	var distances: Array[float] = [side_dist, side_dist, 3.6, 3.6]
+	var lim := RoadNetwork.CITY_HALF_SIZE - 2.0
+	var world_3d := get_world_3d()
+	var space: PhysicsDirectSpaceState3D = world_3d.direct_space_state if world_3d != null else null
+	var exclude: Array[RID] = [get_rid()]
+	var origin := global_position + Vector3(0.0, 1.0, 0.0)
+
+	var fallback := global_position + Vector3(0.0, 2.4, 0.0)
+	fallback.x = clampf(fallback.x, -lim, lim)
+	fallback.z = clampf(fallback.z, -lim, lim)
+	fallback.y = maxf(fallback.y, RoadNetwork.get_elevation(fallback.x, fallback.z) + 0.9)
+
+	for i in range(raw_dirs.size()):
+		var flat := Vector3(raw_dirs[i].x, 0.0, raw_dirs[i].z)
+		if flat.length_squared() < 0.001:
+			continue
+		flat = flat.normalized()
+		var pos := global_position + flat * distances[i] + Vector3(0.0, 0.6, 0.0)
+		pos.x = clampf(pos.x, -lim, lim)
+		pos.z = clampf(pos.z, -lim, lim)
+		pos.y = maxf(pos.y, RoadNetwork.get_elevation(pos.x, pos.z) + 0.9)
+		if space == null:
+			return pos
+		var query := PhysicsRayQueryParameters3D.create(origin, pos + Vector3(0.0, 0.4, 0.0), 1, exclude)
+		if space.intersect_ray(query).is_empty():
+			return pos
+
+	return fallback
 
 
 func _physics_process(delta: float) -> void:
@@ -160,6 +197,7 @@ func _physics_process(delta: float) -> void:
 		engine_force = 0.0
 		steering = 0.0
 		_update_lights_and_sirens(delta, false)
+		_update_vehicle_audio(delta, 0.0)
 		return
 
 	var speed_kmh := get_speed_kmh()
@@ -169,8 +207,9 @@ func _physics_process(delta: float) -> void:
 	var dynamic_steer_limit := lerpf(max_steer_angle, max_steer_angle * 0.38, speed_ratio)
 	steering = move_toward(steering, steer_in * dynamic_steer_limit, delta * 3.8)
 
-	# Engine force with smooth speed cap
-	if speed_kmh >= max_speed_kmh and throttle_in > 0.0:
+	# Engine force with smooth forward & reverse speed caps
+	var max_reverse_kmh := minf(max_speed_kmh * 0.35, 55.0)
+	if (speed_kmh >= max_speed_kmh and throttle_in > 0.0) or (speed_kmh >= max_reverse_kmh and throttle_in < 0.0):
 		engine_force = 0.0
 	else:
 		engine_force = throttle_in * base_engine_force
@@ -212,6 +251,10 @@ func _update_lights_and_sirens(delta: float, braking: bool) -> void:
 				siren_light.visible = true
 				siren_light.light_color = Color(1.0, 0.18, 0.15) if red_phase else Color(0.18, 0.45, 1.0)
 		else:
+			if siren_red_mesh != null:
+				siren_red_mesh.material_override = MaterialPalette.get_mat("siren_r_off", Color(0.45, 0.08, 0.08), 0.3)
+			if siren_blue_mesh != null:
+				siren_blue_mesh.material_override = MaterialPalette.get_mat("siren_b_off", Color(0.08, 0.14, 0.45), 0.3)
 			if siren_light != null:
 				siren_light.visible = false
 
@@ -253,12 +296,12 @@ func _update_vehicle_audio(_delta: float, speed_ratio: float) -> void:
 			# Soft warm engine rumble
 			s += (sin(_audio_phase * TAU) * 0.55 + sin(_audio_phase * 2.0 * TAU) * 0.25) * 0.22
 			if _horn_active and not is_police:
-				s += sin(_audio_phase * 6.5 * TAU) * 0.35
+				_horn_phase = fposmod(_horn_phase + 420.0 * dt, 1.0)
+				s += (sin(_horn_phase * TAU) * 0.75 + sin(_horn_phase * 2.0 * TAU) * 0.25) * 0.32
 		if is_police and siren_active:
-			_siren_phase = fposmod(_siren_phase + dt, 1.0)
 			var wail_freq := lerpf(640.0, 1020.0, 0.5 + 0.5 * sin(_siren_timer * 1.4))
-			_audio_phase = fposmod(_audio_phase + wail_freq * dt, 1.0)
-			s += sin(_audio_phase * TAU) * 0.26
+			_siren_phase = fposmod(_siren_phase + wail_freq * dt, 1.0)
+			s += sin(_siren_phase * TAU) * 0.26
 		s = clampf(s, -0.85, 0.85)
 		_audio_pb.push_frame(Vector2(s, s))
 

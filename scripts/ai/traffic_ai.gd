@@ -10,8 +10,10 @@ var cruise_speed_kmh: float = 44.0
 
 var _stuck_timer: float = 0.0
 var _reverse_timer: float = 0.0
+var _reverse_steer: float = 0.65
 var _obstacle_check_timer: float = 0.0
-var _blocked_ahead: bool = false
+var _blocked_by_player: bool = false
+var _blocked_by_vehicle: bool = false
 
 
 func setup(v: BaseVehicle, net: RoadNetwork, start_from: int, start_to: int) -> void:
@@ -43,21 +45,35 @@ func _physics_process(delta: float) -> void:
 	_obstacle_check_timer += delta
 	if _obstacle_check_timer >= 0.15:
 		_obstacle_check_timer = 0.0
-		_blocked_ahead = _is_blocked_ahead()
+		_update_blockers()
 
 	var spd := vehicle.get_speed_kmh()
 	if _reverse_timer > 0.0:
 		_reverse_timer -= delta
 		vehicle.ai_throttle = -0.45
 		vehicle.ai_brake = 0.0
-		vehicle.ai_steer = 0.65
+		vehicle.ai_steer = _reverse_steer
 		return
 
-	if _blocked_ahead:
+	if _blocked_by_player:
 		vehicle.ai_throttle = 0.0
 		vehicle.ai_brake = 0.85
 		vehicle.ai_steer = 0.0
 		_stuck_timer = 0.0
+		return
+
+	if _blocked_by_vehicle:
+		vehicle.ai_throttle = 0.0
+		vehicle.ai_brake = 0.85
+		vehicle.ai_steer = 0.0
+		if spd < 2.5:
+			_stuck_timer += delta
+			if _stuck_timer > 5.0:
+				_stuck_timer = 0.0
+				_reverse_timer = 1.4
+				_reverse_steer = 0.75 if randf() > 0.5 else -0.75
+		else:
+			_stuck_timer = 0.0
 		return
 
 	if spd < 2.5:
@@ -65,6 +81,7 @@ func _physics_process(delta: float) -> void:
 		if _stuck_timer > 3.8:
 			_stuck_timer = 0.0
 			_reverse_timer = 1.25
+			_reverse_steer = 0.65 if randf() > 0.5 else -0.65
 			return
 	else:
 		_stuck_timer = 0.0
@@ -114,11 +131,14 @@ func _pick_next_node() -> void:
 	target_pos = road_network.get_lane_point(from_node_id, to_node_id, 1.0, 4.6)
 
 
-func _is_blocked_ahead() -> bool:
+func _update_blockers() -> void:
+	_blocked_by_player = false
+	_blocked_by_vehicle = false
+
 	var fwd := vehicle.global_transform.basis.z
 	fwd.y = 0.0
 	if fwd.length_squared() < 0.001:
-		return false
+		return
 	fwd = fwd.normalized()
 	var my_pos := vehicle.global_position
 
@@ -128,7 +148,8 @@ func _is_blocked_ahead() -> bool:
 		p_off.y = 0.0
 		var d := p_off.length()
 		if d > 0.5 and d < 12.0 and fwd.dot(p_off.normalized()) > 0.82:
-			return true
+			_blocked_by_player = true
+			return
 
 	# Yield for vehicles directly ahead
 	for node in get_tree().get_nodes_in_group("vehicles"):
@@ -138,5 +159,5 @@ func _is_blocked_ahead() -> bool:
 		off.y = 0.0
 		var d := off.length()
 		if d > 0.5 and d < 14.0 and fwd.dot(off.normalized()) > 0.86:
-			return true
-	return false
+			_blocked_by_vehicle = true
+			return

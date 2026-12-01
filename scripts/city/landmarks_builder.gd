@@ -4,7 +4,7 @@ extends Node3D
 
 func build_all() -> void:
 	_build_hotel_kazakhstan(Vector3(294.0, RoadNetwork.get_elevation(294.0, -18.0), -18.0))
-	_build_republic_square(Vector3(40.0, RoadNetwork.get_elevation(40.0, 185.0), 185.0))
+	_build_republic_square(Vector3(140.0, RoadNetwork.get_elevation(140.0, 196.0), 196.0))
 	_build_esentai_complex(Vector3(-245.0, RoadNetwork.get_elevation(-245.0, 245.0), 245.0))
 	_build_esentai_river()
 	_build_trans_ili_alatau_mountains()
@@ -80,8 +80,25 @@ func _build_hotel_kazakhstan(origin: Vector3) -> void:
 
 	# Oval core tower (26 stylized floors, ~66m tall)
 	var tower_h := 66.0
-	var core_mi := _add_cyl(root, 13.0, 13.0, tower_h, 16, Vector3(0.0, 8.0 + tower_h * 0.5, 0.0), win_mat, true)
+	var core_mi := _add_cyl(root, 13.0, 13.0, tower_h, 16, Vector3(0.0, 8.0 + tower_h * 0.5, 0.0), win_mat, false)
 	core_mi.scale = Vector3(1.45, 1.0, 0.85)
+	var oval_body := StaticBody3D.new()
+	oval_body.collision_layer = 1
+	oval_body.collision_mask = 0
+	oval_body.position = Vector3(0.0, 8.0 + tower_h * 0.5, 0.0)
+	var oval_col := CollisionShape3D.new()
+	var oval_poly := ConvexPolygonShape3D.new()
+	var oval_pts := PackedVector3Array()
+	for i in range(16):
+		var ang := float(i) * TAU / 16.0
+		var ox := cos(ang) * (13.0 * 1.45)
+		var oz := sin(ang) * (13.0 * 0.85)
+		oval_pts.append(Vector3(ox, -tower_h * 0.5, oz))
+		oval_pts.append(Vector3(ox, tower_h * 0.5, oz))
+	oval_poly.points = oval_pts
+	oval_col.shape = oval_poly
+	oval_body.add_child(oval_col)
+	root.add_child(oval_body)
 
 	# Vertical concrete ribs giving the iconic fluted facade silhouette
 	for i in range(16):
@@ -211,10 +228,40 @@ func _build_esentai_river() -> void:
 
 	var water_mat := MaterialPalette.get_mat("river_water", Color(0.18, 0.56, 0.72), 0.18, 0.15)
 	var bank_mat := MaterialPalette.get_mat("river_bank", Color(0.56, 0.58, 0.60), 0.88)
+	var slope_rot := Vector3(slope_deg, 0.0, 0.0)
 
-	_add_box(root, Vector3(12.0, 0.4, length), Vector3(river_x, center_y - 0.15, 0.0), water_mat, false, Vector3(slope_deg, 0.0, 0.0))
-	_add_box(root, Vector3(2.2, 1.3, length), Vector3(river_x - 6.8, center_y + 0.4, 0.0), bank_mat, true, Vector3(slope_deg, 0.0, 0.0))
-	_add_box(root, Vector3(2.2, 1.3, length), Vector3(river_x + 6.8, center_y + 0.4, 0.0), bank_mat, true, Vector3(slope_deg, 0.0, 0.0))
+	# Water surface sits 4cm above ground (below the 6cm EW bridge asphalt)
+	_add_box(root, Vector3(12.0, 0.4, length), Vector3(river_x, center_y - 0.16, 0.0), water_mat, false, slope_rot)
+
+	# Split concrete embankments around every East-West avenue crossing so roads are not walled off
+	var gaps: Array[Vector2] = []
+	for ew in RoadNetwork.EW_AVENUES:
+		var ez: float = ew["z"]
+		var hw: float = float(ew["width"]) * 0.5 + 1.5
+		gaps.append(Vector2(ez - hw, ez + hw))
+	gaps.sort_custom(func(a: Vector2, b: Vector2) -> bool: return a.x < b.x)
+
+	var cursor_z := -460.0
+	for gap in gaps:
+		if gap.x > cursor_z + 1.0:
+			var seg_len := gap.x - cursor_z
+			var seg_mid := (cursor_z + gap.x) * 0.5
+			var seg_y := RoadNetwork.get_elevation(river_x, seg_mid)
+			_add_box(root, Vector3(2.2, 1.3, seg_len), Vector3(river_x - 6.8, seg_y + 0.4, seg_mid), bank_mat, true, slope_rot)
+			_add_box(root, Vector3(2.2, 1.3, seg_len), Vector3(river_x + 6.8, seg_y + 0.4, seg_mid), bank_mat, true, slope_rot)
+		# Bridge side guardrails along the north and south edges of the avenue crossing
+		var north_y := RoadNetwork.get_elevation(river_x, gap.x)
+		var south_y := RoadNetwork.get_elevation(river_x, gap.y)
+		_add_box(root, Vector3(15.8, 1.1, 0.8), Vector3(river_x, north_y + 0.45, gap.x - 0.4), bank_mat, true, slope_rot)
+		_add_box(root, Vector3(15.8, 1.1, 0.8), Vector3(river_x, south_y + 0.45, gap.y + 0.4), bank_mat, true, slope_rot)
+		cursor_z = maxf(cursor_z, gap.y)
+
+	if cursor_z < 460.0 - 1.0:
+		var seg_len := 460.0 - cursor_z
+		var seg_mid := (cursor_z + 460.0) * 0.5
+		var seg_y := RoadNetwork.get_elevation(river_x, seg_mid)
+		_add_box(root, Vector3(2.2, 1.3, seg_len), Vector3(river_x - 6.8, seg_y + 0.4, seg_mid), bank_mat, true, slope_rot)
+		_add_box(root, Vector3(2.2, 1.3, seg_len), Vector3(river_x + 6.8, seg_y + 0.4, seg_mid), bank_mat, true, slope_rot)
 
 
 ## 5. Горы Заилийского Алатау на южном горизонте (+Z)

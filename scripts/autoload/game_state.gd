@@ -93,12 +93,12 @@ func respawn_player() -> void:
 	health_changed.emit(health)
 	WantedManager.clear_wanted()
 	if current_vehicle != null and is_instance_valid(current_vehicle):
-		if current_vehicle.has_method("set_driver"):
-			current_vehicle.set_driver(null)
+		if current_vehicle.has_method("set_player_driven"):
+			current_vehicle.set_player_driven(false)
 	current_vehicle = null
 	set_play_mode(PlayMode.ON_FOOT)
 
-	var respawn_pos := Vector3(40.0, 2.0, 102.0) # Площадь Республики
+	var respawn_pos := Vector3(140.0, 2.0, 138.0) # Площадь Республики
 	if road_network != null and road_network.has_method("get_elevation"):
 		respawn_pos.y = road_network.get_elevation(respawn_pos.x, respawn_pos.z) + 1.2
 	if player != null and is_instance_valid(player):

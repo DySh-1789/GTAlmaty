@@ -55,24 +55,26 @@ func _apply_lighting() -> void:
 		is_night = new_night
 		night_mode_changed.emit(is_night)
 
-	# Sun angle: 6:00 = sunrise (0 deg), 12:00 = high noon (-65 deg), 18:00 = sunset
-	var day_progress := (time_of_day - 6.0) / 12.0
-	var sun_elev := sin(clampf(day_progress, 0.0, 1.0) * PI)
+	# Sun angle: 5:30 = sunrise (0 deg), 12:30 = high noon (-68 deg), 19:30 = sunset
 	var is_daytime := time_of_day >= 5.5 and time_of_day <= 19.5
+	var day_progress := clampf((time_of_day - 5.5) / 14.0, 0.0, 1.0)
+	var sun_elev := sin(day_progress * PI)
 
 	if sun_light != null and is_instance_valid(sun_light):
 		if is_daytime:
 			var pitch := lerpf(-8.0, -68.0, sun_elev)
-			var yaw := lerpf(65.0, -65.0, clampf(day_progress, 0.0, 1.0))
+			var yaw := lerpf(65.0, -65.0, day_progress)
 			sun_light.rotation_degrees = Vector3(pitch, yaw, 0.0)
-			sun_light.light_energy = lerpf(0.25, 1.35, sun_elev)
+			sun_light.light_energy = lerpf(0.0, 1.35, sun_elev)
 			var warm := Color(1.0, 0.62, 0.36)
 			var noon := Color(1.0, 0.97, 0.91)
 			sun_light.light_color = warm.lerp(noon, clampf(sun_elev * 1.5, 0.0, 1.0))
 		else:
-			# Cool Almaty moonlight over mountains
+			# Cool Almaty moonlight over mountains, fading cleanly from 0 at dawn/dusk
+			var night_dist := minf(fposmod(time_of_day - 19.5, 24.0), fposmod(5.5 - time_of_day, 24.0))
+			var moon_fade := clampf(night_dist / 0.6, 0.0, 1.0)
 			sun_light.rotation_degrees = Vector3(-42.0, 28.0, 0.0)
-			sun_light.light_energy = 0.24
+			sun_light.light_energy = 0.24 * moon_fade
 			sun_light.light_color = Color(0.55, 0.68, 0.95)
 
 	if world_env != null and is_instance_valid(world_env) and world_env.environment != null:

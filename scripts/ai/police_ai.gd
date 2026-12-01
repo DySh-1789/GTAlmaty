@@ -18,6 +18,7 @@ var _repath_timer: float = 0.0
 var _stuck_timer: float = 0.0
 var _reverse_timer: float = 0.0
 var _arrest_progress: float = 0.0
+var _was_chasing: bool = false
 
 
 func setup(v: BaseVehicle, net: RoadNetwork, start_from: int, start_to: int) -> void:
@@ -41,10 +42,22 @@ func _physics_process(delta: float) -> void:
 	if stars <= 0 or GameState.play_mode == GameState.PlayMode.BUSTED:
 		vehicle.siren_active = false
 		_arrest_progress = 0.0
+		if _was_chasing:
+			_was_chasing = false
+			path_nodes.clear()
+			path_idx = 0
+			_reverse_timer = 0.0
+			_stuck_timer = 0.0
+			_resync_patrol_to_nearest_road()
 		_run_patrol(delta)
 		return
 
 	# Active pursuit ("Жол Полициясы" chase!)
+	if not _was_chasing:
+		_was_chasing = true
+		_reverse_timer = 0.0
+		_stuck_timer = 0.0
+		_repath_timer = 0.0
 	vehicle.siren_active = true
 	var my_pos := vehicle.global_position
 	var player_pos := GameState.get_player_world_position()
@@ -89,6 +102,14 @@ func _physics_process(delta: float) -> void:
 			_repath_timer = 1.8
 			path_nodes = road_network.find_path(my_pos, WantedManager.last_known_player_pos)
 			path_idx = 0
+			# If already past the nearest intersection along the first edge, target path_nodes[1] to avoid U-turns
+			if path_nodes.size() >= 2:
+				var a := road_network.get_node_pos(path_nodes[0])
+				var b := road_network.get_node_pos(path_nodes[1])
+				var seg := Vector2(b.x - a.x, b.z - a.z)
+				var to_car := Vector2(my_pos.x - a.x, my_pos.z - a.z)
+				if (seg.length_squared() > 0.01 and to_car.dot(seg) > 0.0) or to_car.length() < 16.0:
+					path_idx = 1
 		if path_idx < path_nodes.size():
 			var wp := road_network.get_node_pos(path_nodes[path_idx])
 			if Vector2(wp.x - my_pos.x, wp.z - my_pos.z).length() < 16.0 and path_idx + 1 < path_nodes.size():
@@ -116,7 +137,39 @@ func _physics_process(delta: float) -> void:
 		vehicle.ai_brake = 0.2
 
 
+func _resync_patrol_to_nearest_road() -> void:
+	var pos := vehicle.global_position
+	var nearest := road_network.get_nearest_node_id(pos)
+	var nbs := road_network.get_neighbors(nearest)
+	if nbs.is_empty():
+		return
+	var fwd := vehicle.global_transform.basis.z
+	fwd.y = 0.0
+	fwd = fwd.normalized() if fwd.length_squared() > 0.001 else Vector3(0.0, 0.0, 1.0)
+	var best_nb: int = nbs[0]
+	var best_dot := -2.0
+	var base_pt := road_network.get_node_pos(nearest)
+	for nb in nbs:
+		var dir := road_network.get_node_pos(nb) - base_pt
+		dir.y = 0.0
+		if dir.length_squared() > 0.001:
+			var d := fwd.dot(dir.normalized())
+			if d > best_dot:
+				best_dot = d
+				best_nb = nb
+	from_node_id = nearest
+	to_node_id = best_nb
+	patrol_target = road_network.get_lane_point(from_node_id, to_node_id, 1.0, 4.6)
+
+
 func _run_patrol(delta: float) -> void:
+	if _reverse_timer > 0.0:
+		_reverse_timer -= delta
+		vehicle.ai_throttle = -0.45
+		vehicle.ai_brake = 0.0
+		vehicle.ai_steer = 0.65
+		return
+
 	var pos := vehicle.global_position
 	var flat_to := Vector3(patrol_target.x - pos.x, 0.0, patrol_target.z - pos.z)
 	if flat_to.length() < 12.0:

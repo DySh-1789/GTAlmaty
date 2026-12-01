@@ -35,7 +35,7 @@ const LANDMARKS: Array[Dictionary] = [
 		"id": "republic_sq",
 		"name": "Площадь Республики",
 		"short": "ПР",
-		"pos": Vector3(40.0, 0.0, 185.0),
+		"pos": Vector3(140.0, 0.0, 196.0),
 		"color": Color(0.35, 0.82, 0.98),
 	},
 	{
@@ -214,7 +214,7 @@ func get_location_info(pos: Vector3) -> Dictionary:
 		district = "Медеуский район · Достык"
 	elif pos.z < -180.0:
 		district = "Алмалинский район"
-	elif absf(pos.x - 40.0) < 95.0 and pos.z > 60.0 and pos.z < 240.0:
+	elif absf(pos.x - 140.0) < 95.0 and pos.z > 120.0 and pos.z < 290.0:
 		district = "Площадь Республики"
 
 	return {"street": street, "district": district}
@@ -234,6 +234,22 @@ func _nearest_avenue_name(pos: Vector3) -> String:
 			best_dist = d
 			best_name = ns["name"]
 	return best_name
+
+
+func get_segment_half_width(from_id: int, to_id: int) -> float:
+	if from_id < 0 or from_id >= nodes.size() or to_id < 0 or to_id >= nodes.size():
+		return 10.0
+	var a := nodes[from_id]
+	var b := nodes[to_id]
+	if absf(a.z - b.z) < 1.0:
+		for ew in EW_AVENUES:
+			if absf(a.z - float(ew["z"])) < 1.0:
+				return float(ew["width"]) * 0.5
+	else:
+		for ns in NS_AVENUES:
+			if absf(a.x - float(ns["x"])) < 1.0:
+				return float(ns["width"]) * 0.5
+	return 10.0
 
 
 func get_random_road_spawn(around_pos: Vector3, min_dist: float, max_dist: float) -> Dictionary:

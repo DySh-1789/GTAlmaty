@@ -42,7 +42,11 @@ func _process(delta: float) -> void:
 		_try_spawn_pedestrian()
 
 	var desired_police := WantedManager.get_desired_police_count()
-	if _police_nodes.size() < desired_police:
+	var active_police := 0
+	for pv in _police_nodes:
+		if is_instance_valid(pv) and pv != GameState.current_vehicle and not pv.is_player_controlled:
+			active_police += 1
+	if active_police < desired_police:
 		_try_spawn_police()
 
 
@@ -52,8 +56,8 @@ func _spawn_signature_parked_cars() -> void:
 		{"id": "camry_70", "x": 256.0, "z": -42.0, "dir": Vector3(0.0, 0.0, 1.0)},
 		{"id": "priora", "x": 264.0, "z": -42.0, "dir": Vector3(0.0, 0.0, 1.0)},
 		{"id": "gelik", "x": 256.0, "z": -60.0, "dir": Vector3(-1.0, 0.0, 0.0)},
-		{"id": "almaty_bus", "x": 205.0, "z": -74.0, "dir": Vector3(-1.0, 0.0, 0.0)},
-		{"id": "police_cruiser", "x": 58.0, "z": 112.0, "dir": Vector3(-1.0, 0.0, 0.0)},
+		{"id": "almaty_bus", "x": 205.0, "z": -65.5, "dir": Vector3(1.0, 0.0, 0.0)},
+		{"id": "police_cruiser", "x": 126.0, "z": 135.0, "dir": Vector3(1.0, 0.0, 0.0)},
 		{"id": "gelik", "x": -220.0, "z": 292.0, "dir": Vector3(1.0, 0.0, 0.0)},
 		{"id": "camry_70", "x": -212.0, "z": 292.0, "dir": Vector3(1.0, 0.0, 0.0)},
 	]
@@ -106,9 +110,12 @@ func _try_spawn_pedestrian() -> void:
 	var base_pos: Vector3 = info["pos"]
 	var dir: Vector3 = info["dir"]
 	var right := dir.cross(Vector3.UP).normalized()
-	# Place onto sidewalk beside road
+	# Undo the +4.6m driving-lane offset so sidewalk placement is symmetric around road centerline
+	var center_pos := base_pos - right * 4.6
+	var half_w := road_network.get_segment_half_width(info["from_id"], info["to_id"])
+	var sidewalk_offset := half_w + randf_range(2.2, 4.0)
 	var side := 1.0 if randf() > 0.5 else -1.0
-	var ped_pos := base_pos + right * (side * 10.5)
+	var ped_pos := center_pos + right * (side * sidewalk_offset)
 	ped_pos.y = RoadNetwork.get_elevation(ped_pos.x, ped_pos.z) + 0.15
 
 	var ped := PedestrianAI.new()
@@ -125,6 +132,7 @@ func _cleanup_far_entities() -> void:
 		if not is_instance_valid(v):
 			continue
 		if v == GameState.current_vehicle or v.is_player_controlled:
+			keep_traffic.append(v)
 			continue
 		if v.global_position.distance_to(ppos) > DESPAWN_DIST:
 			v.queue_free()
@@ -137,6 +145,7 @@ func _cleanup_far_entities() -> void:
 		if not is_instance_valid(v):
 			continue
 		if v == GameState.current_vehicle or v.is_player_controlled:
+			keep_police.append(v)
 			continue
 		var limit := DESPAWN_DIST if WantedManager.wanted_stars == 0 else DESPAWN_DIST + 85.0
 		if v.global_position.distance_to(ppos) > limit:

@@ -7,6 +7,10 @@ static var _night_connected: bool = false
 
 
 static func clear_cache() -> void:
+	if _night_connected and Engine.get_main_loop() is SceneTree:
+		var tod := (Engine.get_main_loop() as SceneTree).root.get_node_or_null("TimeOfDayManager")
+		if tod != null and tod.has_signal("night_mode_changed") and tod.night_mode_changed.is_connected(_on_night_mode_changed):
+			tod.night_mode_changed.disconnect(_on_night_mode_changed)
 	_cache.clear()
 	_night_emissive_mats.clear()
 	_night_connected = false
@@ -19,7 +23,8 @@ static func ensure_night_hook() -> void:
 		var tree := Engine.get_main_loop() as SceneTree
 		var tod := tree.root.get_node_or_null("TimeOfDayManager")
 		if tod != null and tod.has_signal("night_mode_changed"):
-			tod.night_mode_changed.connect(_on_night_mode_changed)
+			if not tod.night_mode_changed.is_connected(_on_night_mode_changed):
+				tod.night_mode_changed.connect(_on_night_mode_changed)
 			_night_connected = true
 			_on_night_mode_changed(tod.is_night)
 

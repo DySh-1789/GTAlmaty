@@ -96,6 +96,7 @@ func _physics_process(delta: float) -> void:
 func _process_driving_mode() -> void:
 	var v := GameState.current_vehicle as BaseVehicle
 	if v == null or not is_instance_valid(v):
+		GameState.current_vehicle = null
 		GameState.set_play_mode(GameState.PlayMode.ON_FOOT)
 		visible = true
 		col_shape.disabled = false
