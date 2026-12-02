@@ -2,9 +2,11 @@ class_name MinimapRadar
 extends Control
 
 const RADAR_RADIUS: float = 86.0
-const WORLD_SCALE: float = 0.28 # pixels per meter (~305m visible radius)
+const BASE_WORLD_SCALE: float = 0.28 # pixels per meter (~305m visible radius)
+const FAST_WORLD_SCALE: float = 0.19 # zoomed out smoothly at high speed (~450m visible radius)
 
 var _flash_time: float = 0.0
+var _current_scale: float = BASE_WORLD_SCALE
 
 
 func _ready() -> void:
@@ -14,6 +16,9 @@ func _ready() -> void:
 
 func _process(delta: float) -> void:
 	_flash_time += delta * 6.5
+	var spd_kmh := GameState.get_player_velocity().length() * 3.6
+	var target_scale := lerpf(BASE_WORLD_SCALE, FAST_WORLD_SCALE, clampf((spd_kmh - 45.0) / 135.0, 0.0, 1.0))
+	_current_scale = lerpf(_current_scale, target_scale, clampf(delta * 3.5, 0.0, 1.0))
 	queue_redraw()
 
 
@@ -28,7 +33,7 @@ func _world_to_radar(world_pos: Vector3, player_pos: Vector3, cam_yaw: float) ->
 
 	var local_right := dx * right_x + dz * right_z
 	var local_fwd := dx * forward_x + dz * forward_z
-	return Vector2(local_right, -local_fwd) * WORLD_SCALE
+	return Vector2(local_right, -local_fwd) * _current_scale
 
 
 func _draw() -> void:
@@ -38,7 +43,7 @@ func _draw() -> void:
 	if GameState.main_camera != null and is_instance_valid(GameState.main_camera):
 		cam_yaw = GameState.main_camera.yaw
 
-	# Outer radar rim (flashes red/blue slightly during police chase)
+	# Outer radar rim (flashes red/blue during police chase)
 	var rim_color := Color(0.95, 0.78, 0.24, 0.92)
 	if WantedManager.wanted_stars > 0:
 		rim_color = Color(1.0, 0.2, 0.2, 0.95) if fposmod(_flash_time, 2.0) < 1.0 else Color(0.2, 0.5, 1.0, 0.95)
@@ -85,8 +90,9 @@ func _draw() -> void:
 			else:
 				draw_circle(center + rel, 2.5, Color(0.75, 0.78, 0.82, 0.75))
 
-	# Draw Landmark markers (clamped to rim so player can always navigate to them!)
 	var font := ThemeDB.fallback_font
+
+	# Draw Landmark markers (clamped to rim so player can always navigate to them!)
 	for lm in RoadNetwork.LANDMARKS:
 		var rel := _world_to_radar(lm["pos"], ppos, cam_yaw)
 		if rel.length() > RADAR_RADIUS - 9.0:
@@ -95,6 +101,59 @@ func _draw() -> void:
 		draw_circle(pt, 7.0, lm["color"])
 		if font != null:
 			draw_string(font, pt + Vector2(-6.5, 3.5), lm["short"], HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.05, 0.06, 0.08))
+
+	# Draw СТО (Pay'n'Spray) service bays (clamped when wanted or damaged!)
+	var clamp_sto := WantedManager.wanted_stars > 0
+	if GameState.current_vehicle is BaseVehicle and (GameState.current_vehicle as BaseVehicle).vehicle_health < 60.0:
+		clamp_sto = true
+	for sto in ActivityManager.SERVICE_BAYS:
+		var rel := _world_to_radar(sto["pos"], ppos, cam_yaw)
+		if rel.length() > RADAR_RADIUS - 9.0:
+			if clamp_sto:
+				rel = rel.normalized() * (RADAR_RADIUS - 9.0)
+			else:
+				continue
+		var pt := center + rel
+		draw_rect(Rect2(pt - Vector2(8.0, 6.0), Vector2(16.0, 12.0)), Color(0.96, 0.66, 0.16, 0.95))
+		if font != null:
+			draw_string(font, pt + Vector2(-7.0, 3.0), "СТО", HORIZONTAL_ALIGNMENT_LEFT, -1, 8, Color(0.08, 0.06, 0.04))
+
+	# Draw Activity markers (Medkits when injured, Mission starts when idle, or Active Mission Target!)
+	var act := GameState.activity_manager as ActivityManager
+	if act != null and is_instance_valid(act):
+		if GameState.health < GameState.max_health:
+			for mpos in act.get_active_medkit_positions():
+				var mrel := _world_to_radar(mpos, ppos, cam_yaw)
+				if mrel.length() <= RADAR_RADIUS - 8.0:
+					var mpt := center + mrel
+					draw_circle(mpt, 5.2, Color(0.18, 0.88, 0.42, 0.95))
+					if font != null:
+						draw_string(font, mpt + Vector2(-3.0, 3.5), "+", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color.WHITE)
+
+		if act.active_mission == ActivityManager.MissionType.NONE:
+			var trel := _world_to_radar(ActivityManager.TAXI_START_POS, ppos, cam_yaw)
+			if trel.length() <= RADAR_RADIUS - 8.0:
+				var tpt := center + trel
+				draw_circle(tpt, 6.0, Color(0.24, 0.92, 0.50, 0.92))
+				if font != null:
+					draw_string(font, tpt + Vector2(-3.0, 3.2), "Т", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.05, 0.08, 0.05))
+			var rrel := _world_to_radar(ActivityManager.RACE_START_POS, ppos, cam_yaw)
+			if rrel.length() > RADAR_RADIUS - 9.0:
+				rrel = rrel.normalized() * (RADAR_RADIUS - 9.0)
+			var rpt := center + rrel
+			draw_circle(rpt, 6.5, Color(0.26, 0.84, 1.0, 0.92))
+			if font != null:
+				draw_string(font, rpt + Vector2(-5.5, 3.2), "ГН", HORIZONTAL_ALIGNMENT_LEFT, -1, 8, Color(0.04, 0.08, 0.12))
+		else:
+			var m_info := act.get_mission_info()
+			var m_col: Color = m_info.get("color", Color(0.28, 0.95, 0.54))
+			var wrel := _world_to_radar(act.active_target_pos, ppos, cam_yaw)
+			if wrel.length() > RADAR_RADIUS - 8.0:
+				wrel = wrel.normalized() * (RADAR_RADIUS - 8.0)
+			var wpt := center + wrel
+			var pulse_r := 6.5 + 2.6 * absf(sin(_flash_time * 0.9))
+			draw_arc(wpt, pulse_r, 0.0, TAU, 16, m_col, 2.2, true)
+			draw_circle(wpt, 4.4, m_col)
 
 	# Draw South (Mountains / "Вверх") compass indicator on rim
 	var south_dir := _world_to_radar(ppos + Vector3(0.0, 0.0, 100.0), ppos, cam_yaw)

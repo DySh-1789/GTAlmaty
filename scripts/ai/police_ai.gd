@@ -85,12 +85,15 @@ func _physics_process(delta: float) -> void:
 	var player_spd_kmh := GameState.get_player_velocity().length() * 3.6
 	if dist_to_player < ARREST_RANGE and player_spd_kmh < 11.0 and _has_los:
 		_arrest_progress += delta
+		WantedManager.report_arrest_progress(_arrest_progress / ARREST_TIME_REQUIRED)
 		if _arrest_progress >= ARREST_TIME_REQUIRED:
 			_arrest_progress = 0.0
 			GameState.trigger_busted("ЗАДЕРЖАН ЖОЛ ПОЛИЦИЯСЫ")
 			return
 	else:
 		_arrest_progress = maxf(0.0, _arrest_progress - delta * 1.5)
+		if _arrest_progress > 0.01:
+			WantedManager.report_arrest_progress(_arrest_progress / ARREST_TIME_REQUIRED)
 
 	# Reverse unstuck helper
 	if _reverse_timer > 0.0:

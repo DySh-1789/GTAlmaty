@@ -10,15 +10,22 @@ const COOL_RATE: float = 22.0
 
 var heat: float = 0.0
 var wanted_stars: int = 0
+var peak_wanted_stars: int = 0
 var time_since_seen: float = 0.0
 var is_cooling_down: bool = false
 var last_known_player_pos: Vector3 = Vector3.ZERO
+var arrest_progress: float = 0.0
 var _police_sight_active: bool = false
+var _frame_max_arrest: float = 0.0
 
 
 func _process(delta: float) -> void:
+	arrest_progress = _frame_max_arrest
+	_frame_max_arrest = 0.0
+
 	if wanted_stars <= 0:
 		_police_sight_active = false
+		arrest_progress = 0.0
 		return
 
 	if _police_sight_active:
@@ -41,7 +48,14 @@ func _process(delta: float) -> void:
 				if wanted_stars == 0:
 					heat = 0.0
 					is_cooling_down = false
-					GameState.status_banner.emit("РОЗЫСК СНЯТ", "Вы оторвались от Жол Полициясы", Color(0.45, 0.92, 0.55))
+					arrest_progress = 0.0
+					if peak_wanted_stars >= 2:
+						var bonus := peak_wanted_stars * 500
+						GameState.add_money(bonus, "Уход от погони")
+						GameState.status_banner.emit("РОЗЫСК СНЯТ", "Уход от %d★ погони · +%s ₸" % [peak_wanted_stars, GameState.format_tenge(bonus)], Color(0.45, 0.92, 0.55))
+					else:
+						GameState.status_banner.emit("РОЗЫСК СНЯТ", "Вы оторвались от Жол Полициясы", Color(0.45, 0.92, 0.55))
+					peak_wanted_stars = 0
 				wanted_changed.emit(wanted_stars, is_cooling_down)
 
 	# Reset per-frame sight flag; PoliceAI calls report_police_sight() each physics tick when seeing player.
@@ -54,6 +68,7 @@ func add_heat(amount: float, reason: String = "Нарушение") -> void:
 	var prev_stars := wanted_stars
 	heat = clampf(heat + amount, 0.0, float(MAX_STARS) * HEAT_PER_STAR)
 	wanted_stars = _compute_stars(heat)
+	peak_wanted_stars = maxi(peak_wanted_stars, wanted_stars)
 	time_since_seen = 0.0
 	is_cooling_down = false
 	last_known_player_pos = GameState.get_player_world_position()
@@ -69,11 +84,18 @@ func report_police_sight(pos: Vector3) -> void:
 	time_since_seen = 0.0
 
 
+func report_arrest_progress(ratio: float) -> void:
+	_frame_max_arrest = maxf(_frame_max_arrest, clampf(ratio, 0.0, 1.0))
+
+
 func clear_wanted() -> void:
 	heat = 0.0
 	wanted_stars = 0
+	peak_wanted_stars = 0
 	time_since_seen = 0.0
 	is_cooling_down = false
+	arrest_progress = 0.0
+	_frame_max_arrest = 0.0
 	_police_sight_active = false
 	wanted_changed.emit(0, false)
 

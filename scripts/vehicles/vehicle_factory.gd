@@ -35,11 +35,14 @@ static func spawn_vehicle(preset_id: String, world_pos: Vector3, heading_dir: Ve
 	paint_mat.albedo_color = paint_color
 	paint_mat.roughness = 0.28 if cfg["style"] != "gelik" else 0.55
 	paint_mat.metallic = 0.35 if cfg["style"] != "bus" else 0.15
+	v.paint_material = paint_mat
 
 	var glass_mat := MaterialPalette.get_mat("car_glass_tint", Color(0.07, 0.09, 0.12), 0.12, 0.55)
 	var trim_mat := MaterialPalette.get_mat("car_trim", Color(0.12, 0.12, 0.14), 0.7)
 	var tire_mat := MaterialPalette.get_mat("car_tire", Color(0.09, 0.09, 0.10), 0.92)
 	var rim_mat := MaterialPalette.get_mat("car_rim", Color(0.76, 0.78, 0.82), 0.25, 0.8)
+	var plate_white := MaterialPalette.get_mat("kz_plate_white", Color(0.95, 0.96, 0.98), 0.35)
+	var plate_blue := MaterialPalette.get_mat("kz_plate_blue", Color(0.14, 0.62, 0.86), 0.30)
 
 	# Main collision box
 	var col := CollisionShape3D.new()
@@ -65,10 +68,26 @@ static func spawn_vehicle(preset_id: String, world_pos: Vector3, heading_dir: Ve
 		_add_part(v, csize, Vector3(coffset.x, body_y + coffset.y, coffset.z), glass_mat)
 		# Roof cap in body paint
 		_add_part(v, Vector3(csize.x - 0.10, 0.10, csize.z - 0.16), Vector3(coffset.x, body_y + coffset.y + csize.y * 0.5 + 0.03, coffset.z), paint_mat)
+		# Side mirrors
+		for mside: float in [-1.0, 1.0]:
+			_add_part(v, Vector3(0.22, 0.12, 0.16), Vector3(mside * (bsize.x * 0.5 + 0.09), body_y + bsize.y * 0.48, coffset.z + csize.z * 0.34), paint_mat)
 		# Front grille & bumpers (+Z is front!)
 		_add_part(v, Vector3(bsize.x * 0.62, bsize.y * 0.45, 0.12), Vector3(0.0, body_y - 0.05, bsize.z * 0.5 + 0.02), trim_mat)
 		_add_part(v, Vector3(bsize.x + 0.04, 0.22, 0.18), Vector3(0.0, body_y - bsize.y * 0.32, bsize.z * 0.5 + 0.04), trim_mat)
 		_add_part(v, Vector3(bsize.x + 0.04, 0.22, 0.18), Vector3(0.0, body_y - bsize.y * 0.32, -bsize.z * 0.5 - 0.04), trim_mat)
+
+	# Kazakh license plates (02 Almaty!) on front & rear bumpers
+	var plate_y := body_y - bsize.y * 0.22 if style != "bus" else body_y - bsize.y * 0.40
+	for z_sign: float in [1.0, -1.0]:
+		var pz := z_sign * (bsize.z * 0.5 + 0.14)
+		_add_part(v, Vector3(0.56, 0.14, 0.03), Vector3(0.0, plate_y, pz), plate_white)
+		_add_part(v, Vector3(0.11, 0.14, 0.036), Vector3(0.22 * z_sign, plate_y, pz), plate_blue)
+
+	# Nitro exhaust glow mesh at rear (-Z), toggled during Shift boost
+	var nitro_mat := MaterialPalette.get_always_emissive_mat("nitro_flame", Color(0.25, 0.78, 1.0), 4.2)
+	var nitro_flame := _add_part(v, Vector3(0.32, 0.18, 0.85), Vector3(0.0, body_y - bsize.y * 0.32, -bsize.z * 0.5 - 0.52), nitro_mat)
+	nitro_flame.visible = false
+	v.nitro_flame_mesh = nitro_flame
 
 	# Gelik signature rear spare wheel
 	if style == "gelik":
@@ -112,6 +131,36 @@ static func spawn_vehicle(preset_id: String, world_pos: Vector3, heading_dir: Ve
 		v.headlight_meshes.append(hl)
 		var tl := _add_part(v, Vector3(0.42, 0.15, 0.08), Vector3(side * (bsize.x * 0.35), light_y, -bsize.z * 0.5 - 0.03), MaterialPalette.get_always_emissive_mat("car_tail_idle", Color(0.75, 0.08, 0.08), 1.1))
 		v.taillight_meshes.append(tl)
+
+	# Nighttime SpotLight3D headlight beam (enabled only when player drives at night)
+	var spot := SpotLight3D.new()
+	spot.position = Vector3(0.0, light_y + 0.18, bsize.z * 0.5 + 0.25)
+	spot.rotation_degrees = Vector3(-6.0, 180.0, 0.0) # SpotLight3D points along -Z, rotate 180° for +Z forward
+	spot.light_color = Color(1.0, 0.96, 0.86)
+	spot.light_energy = 3.2
+	spot.spot_range = 42.0
+	spot.spot_angle = 36.0
+	spot.spot_attenuation = 1.4
+	spot.visible = false
+	v.add_child(spot)
+	v.headlight_spot = spot
+
+	# Lightweight low-poly CPUParticles3D for engine damage smoke & rear-tire drift smoke
+	v.engine_smoke_particles = _create_smoke_particles(
+		Vector3(0.0, body_y + bsize.y * 0.45, bsize.z * 0.34),
+		MaterialPalette.get_mat("smoke_dark", Color(0.18, 0.18, 0.20), 0.95),
+		0.45,
+		1.15
+	)
+	v.add_child(v.engine_smoke_particles)
+
+	v.drift_smoke_particles = _create_smoke_particles(
+		Vector3(0.0, 0.22, cfg["wheel_z_rear"]),
+		MaterialPalette.get_mat("smoke_tire", Color(0.82, 0.84, 0.86), 0.95),
+		0.32,
+		0.65
+	)
+	v.add_child(v.drift_smoke_particles)
 
 	# 4 VehicleWheel3D nodes with tuned mass-scaled suspension
 	var wr: float = cfg["wheel_radius"]
@@ -178,6 +227,27 @@ static func spawn_vehicle(preset_id: String, world_pos: Vector3, heading_dir: Ve
 	if flat_dir.length_squared() > 0.001:
 		v.rotation.y = atan2(flat_dir.x, flat_dir.z)
 	return v
+
+
+static func _create_smoke_particles(pos: Vector3, mat: Material, puff_size: float, lifetime: float) -> CPUParticles3D:
+	var p := CPUParticles3D.new()
+	p.position = pos
+	p.emitting = false
+	p.amount = 14
+	p.lifetime = lifetime
+	p.explosiveness = 0.0
+	p.direction = Vector3(0.0, 1.0, -0.3)
+	p.spread = 35.0
+	p.gravity = Vector3(0.0, 2.2, 0.0)
+	p.initial_velocity_min = 1.2
+	p.initial_velocity_max = 2.6
+	p.scale_amount_min = 0.6
+	p.scale_amount_max = 1.4
+	var box := BoxMesh.new()
+	box.size = Vector3.ONE * puff_size
+	box.material = mat
+	p.mesh = box
+	return p
 
 
 static func _add_part(parent: Node3D, size: Vector3, pos: Vector3, mat: Material) -> MeshInstance3D:

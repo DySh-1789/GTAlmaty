@@ -221,13 +221,17 @@ func _update_blockers() -> void:
 			_blocked_by_player = true
 			return
 
-	# Yield for vehicles directly ahead
+	# Yield for vehicles directly ahead or nearby approaching police with sirens
 	for node in get_tree().get_nodes_in_group("vehicles"):
 		if node == vehicle or not (node is BaseVehicle):
 			continue
-		var off := (node as Node3D).global_position - my_pos
+		var other := node as BaseVehicle
+		var off := other.global_position - my_pos
 		off.y = 0.0
 		var d := off.length()
 		if d > 0.5 and d < 14.0 and fwd.dot(off.normalized()) > 0.86:
+			_blocked_by_vehicle = true
+			return
+		if other.is_police and other.siren_active and d < 22.0 and other.get_speed_kmh() > 25.0:
 			_blocked_by_vehicle = true
 			return

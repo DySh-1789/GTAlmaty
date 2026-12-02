@@ -12,6 +12,7 @@ func build_all() -> void:
 	_build_esentai_complex(Vector3(-245.0, RoadNetwork.get_elevation(-245.0, 245.0), 245.0))
 	_build_esentai_river()
 	_build_trans_ili_alatau_mountains()
+	_build_kok_tobe_tower()
 
 
 func _make_xform(pos: Vector3, rot_deg: Vector3 = Vector3.ZERO, scale_vec: Vector3 = Vector3.ONE) -> Transform3D:
@@ -384,3 +385,27 @@ func _build_trans_ili_alatau_mountains() -> void:
 		snow_xforms.append(_make_xform(Vector3(mx, 12.0 + mh - snow_h * 0.5 - 11.2, mz), rot, Vector3(snow_r, snow_h, snow_r)))
 	_add_multimesh(root, "AlatauRockPeaks", unit_peak, rock_mat, rock_xforms)
 	_add_multimesh(root, "AlatauSnowCaps", unit_peak, snow_mat, snow_xforms)
+
+
+## 6. Телебашня «Кок-Тобе» на восточном предгорье Алматы (знаковый силуэт города)
+func _build_kok_tobe_tower() -> void:
+	var root := Node3D.new()
+	root.name = "KokTobeTower"
+	root.position = Vector3(440.0, 128.0, 665.0)
+	add_child(root)
+
+	var white_mat := MaterialPalette.get_mat("kt_white", Color(0.93, 0.94, 0.96), 0.55, 0.25)
+	var red_mat := MaterialPalette.get_mat("kt_red", Color(0.86, 0.20, 0.18), 0.50, 0.20)
+	var deck_mat := MaterialPalette.get_night_emissive_mat("kt_deck", Color(0.80, 0.85, 0.90), Color(0.95, 0.88, 0.65), 1.6, 0.3, 0.4)
+	var beacon_mat := MaterialPalette.get_always_emissive_mat("kt_beacon", Color(1.0, 0.14, 0.12), 4.5)
+
+	# Concrete pedestal base + iconic tapered white & red TV tower shaft (~185m tall)
+	_add_cyl(root, 12.0, 18.0, 26.0, 8, Vector3(0.0, 13.0, 0.0), white_mat, false)
+	_add_cyl(root, 5.2, 10.5, 92.0, 8, Vector3(0.0, 72.0, 0.0), white_mat, false)
+	# Twin observation decks (iconic Almaty Kok-Tobe profile)
+	_add_cyl(root, 14.5, 12.5, 11.0, 12, Vector3(0.0, 118.0, 0.0), deck_mat, false)
+	_add_cyl(root, 11.0, 10.0, 8.5, 12, Vector3(0.0, 132.0, 0.0), red_mat, false)
+	# Red/white upper antenna needle + bright glowing aviation beacon
+	_add_cyl(root, 1.0, 4.2, 62.0, 8, Vector3(0.0, 166.0, 0.0), red_mat, false)
+	_add_cyl(root, 2.2, 2.2, 4.2, 8, Vector3(0.0, 199.0, 0.0), beacon_mat, false)
+

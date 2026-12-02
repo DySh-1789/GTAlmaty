@@ -34,11 +34,19 @@ func _ready() -> void:
 	add_child(spawner)
 	spawner.setup(road_network)
 
+	var activities := ActivityManager.new()
+	activities.name = "ActivityManager"
+	add_child(activities)
+
 	var hud := GameHUD.new()
 	hud.name = "GameHUD"
 	add_child(hud)
 
-	GameState.status_banner.emit("ДОБРО ПОЖАЛОВАТЬ В GTALMATY", "Гостиница «Казахстан» · Camry 70 и Priora ждут рядом [F]", Color(0.98, 0.84, 0.30))
+	GameState.status_banner.emit(
+		"ДОБРО ПОЖАЛОВАТЬ В GTALMATY",
+		"Авто рядом [F] · Нитро [Shift] · Такси [J] · СТО и Гонка на радаре!",
+		Color(0.98, 0.84, 0.30)
+	)
 
 
 func _setup_lighting_and_sky() -> void:
@@ -66,6 +74,10 @@ func _setup_lighting_and_sky() -> void:
 	env.fog_density = 0.00055
 	env.fog_light_color = Color(0.72, 0.84, 0.96)
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	env.glow_enabled = true
+	env.glow_intensity = 0.42
+	env.glow_bloom = 0.10
+	env.glow_hdr_threshold = 1.18
 
 	var world_env := WorldEnvironment.new()
 	world_env.name = "WorldEnvironment"

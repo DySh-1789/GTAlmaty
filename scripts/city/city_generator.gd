@@ -273,6 +273,47 @@ func _build_aryks_and_streetlamps(batches: Dictionary, poplar_crowns: Array[Tran
 				else:
 					_place_poplar_tree(batches, poplar_crowns, Vector3(xf, py, pz + side * 1.5), trunk_mat)
 
+	# Batched intersection traffic lights (all 16 Almaty crossroads in 2 extra draw calls!)
+	var tl_red := MaterialPalette.get_always_emissive_mat("tl_red", Color(1.0, 0.16, 0.12), 2.4)
+	var tl_green := MaterialPalette.get_always_emissive_mat("tl_green", Color(0.18, 0.96, 0.36), 2.4)
+	for ew in RoadNetwork.EW_AVENUES:
+		for ns in RoadNetwork.NS_AVENUES:
+			var ix: float = ns["x"]
+			var iz: float = ew["z"]
+			var off_x: float = float(ns["width"]) * 0.5 + 2.2
+			var off_z: float = float(ew["width"]) * 0.5 + 2.2
+			# Place diagonal traffic light posts at NE and SW sidewalk corners
+			for corner_sign: float in [-1.0, 1.0]:
+				var tx := ix + corner_sign * off_x
+				var tz := iz + corner_sign * off_z
+				var ty := RoadNetwork.get_elevation(tx, tz)
+				_queue_box(batches, "lamp_pole", pole_mat, Vector3(0.24, 6.2, 0.24), Vector3(tx, ty + 3.1, tz))
+				_queue_box(batches, "lamp_pole", pole_mat, Vector3(0.55, 1.45, 0.55), Vector3(tx, ty + 5.7, tz))
+				# Green on EW axis, Red on NS axis (alternating crisp visual cue)
+				_queue_box(batches, "tl_green", tl_green, Vector3(0.62, 0.30, 0.28), Vector3(tx, ty + 5.35, tz))
+				_queue_box(batches, "tl_red", tl_red, Vector3(0.28, 0.30, 0.62), Vector3(tx, ty + 6.05, tz))
+
+	# Batched modern Almaty bus shelters ("Аялдама") along Abay, Dostyk & Al-Farabi
+	var shelter_glass := MaterialPalette.get_mat("bus_stop_glass", Color(0.24, 0.56, 0.78), 0.22, 0.35)
+	var shelter_spots: Array[Dictionary] = [
+		{"pos": Vector3(140.0, 0.0, -80.0 - 15.8), "rot_y": 0.0},
+		{"pos": Vector3(-60.0, 0.0, -80.0 + 15.8), "rot_y": 0.0},
+		{"pos": Vector3(140.0, 0.0, 320.0 - 17.8), "rot_y": 0.0},
+		{"pos": Vector3(-60.0, 0.0, 320.0 + 17.8), "rot_y": 0.0},
+		{"pos": Vector3(240.0 - 16.0, 0.0, 20.0), "rot_y": 90.0},
+		{"pos": Vector3(240.0 + 16.0, 0.0, 220.0), "rot_y": 90.0},
+		{"pos": Vector3(40.0 - 14.0, 0.0, 20.0), "rot_y": 90.0},
+		{"pos": Vector3(-160.0 + 13.0, 0.0, 20.0), "rot_y": 90.0},
+	]
+	for sp in shelter_spots:
+		var p: Vector3 = sp["pos"]
+		var ry: float = sp["rot_y"]
+		var py := RoadNetwork.get_elevation(p.x, p.z)
+		var rot := Vector3(0.0, ry, 0.0)
+		_queue_box(batches, "lamp_pole", pole_mat, Vector3(6.2, 0.22, 2.2), Vector3(p.x, py + 2.85, p.z), rot)
+		_queue_box(batches, "bus_stop_glass", shelter_glass, Vector3(5.8, 2.5, 0.16), Vector3(p.x, py + 1.45, p.z), rot)
+		_queue_box(batches, "lamp_bulb", bulb_mat, Vector3(1.4, 0.45, 0.24), Vector3(p.x, py + 3.15, p.z), rot)
+
 
 func _place_streetlamp(batches: Dictionary, pos: Vector3, arm_dir_x: float, pole_mat: Material, bulb_mat: Material) -> void:
 	_queue_box(batches, "lamp_pole", pole_mat, Vector3(0.28, 8.2, 0.28), pos + Vector3(0.0, 4.1, 0.0))
@@ -404,6 +445,11 @@ func _overlaps_landmark(x: float, z: float) -> bool:
 		return true
 	# Player spawn plaza near Hotel Kazakhstan
 	if Vector2(x - 262.0, z + 52.0).length() < 34.0:
+		return true
+	# СТО Pay'n'Spray service bays
+	if Vector2(x - 274.0, z + 252.0).length() < 26.0:
+		return true
+	if Vector2(x + 128.0, z - 92.0).length() < 26.0:
 		return true
 	return false
 

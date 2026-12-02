@@ -9,6 +9,8 @@ var walk_dir: Vector3 = Vector3.FORWARD
 var visual_root: Node3D = null
 var left_leg: MeshInstance3D = null
 var right_leg: MeshInstance3D = null
+var left_arm: MeshInstance3D = null
+var right_arm: MeshInstance3D = null
 
 var _anim_time: float = 0.0
 var _turn_timer: float = 0.0
@@ -58,11 +60,15 @@ func _build_visuals() -> void:
 	var shirt_mat := MaterialPalette.get_mat("ped_shirt_%d" % shirt_idx, shirt_palette[shirt_idx], 0.82)
 	var pants_mat := MaterialPalette.get_mat("ped_pants", Color(0.18, 0.20, 0.24), 0.88)
 	var skin_mat := MaterialPalette.get_mat("pl_skin", Color(0.86, 0.68, 0.54), 0.70)
+	var hair_mat := MaterialPalette.get_mat("pl_hair", Color(0.10, 0.09, 0.08), 0.85)
 
 	_add_box(visual_root, Vector3(0.46, 0.58, 0.24), Vector3(0.0, 1.06, 0.0), shirt_mat)
 	_add_box(visual_root, Vector3(0.28, 0.30, 0.28), Vector3(0.0, 1.54, 0.0), skin_mat)
+	_add_box(visual_root, Vector3(0.30, 0.12, 0.30), Vector3(0.0, 1.68, -0.01), hair_mat)
 	left_leg = _add_box(visual_root, Vector3(0.16, 0.72, 0.18), Vector3(0.12, 0.38, 0.0), pants_mat)
 	right_leg = _add_box(visual_root, Vector3(0.16, 0.72, 0.18), Vector3(-0.12, 0.38, 0.0), pants_mat)
+	left_arm = _add_box(visual_root, Vector3(0.13, 0.54, 0.14), Vector3(0.30, 1.04, 0.0), shirt_mat)
+	right_arm = _add_box(visual_root, Vector3(0.13, 0.54, 0.14), Vector3(-0.30, 1.04, 0.0), shirt_mat)
 
 
 func _add_box(parent: Node3D, size: Vector3, pos: Vector3, mat: Material) -> MeshInstance3D:
@@ -102,7 +108,7 @@ func _physics_process(delta: float) -> void:
 		velocity.y -= GRAVITY * delta
 
 	_danger_check_timer += delta
-	if _danger_check_timer >= 0.35:
+	if _danger_check_timer >= 0.30:
 		_danger_check_timer = 0.0
 		_check_nearby_danger()
 
@@ -114,13 +120,24 @@ func _physics_process(delta: float) -> void:
 		spd = FLEE_SPEED
 	else:
 		_turn_timer -= delta
-		if _turn_timer <= 0.0 or is_on_wall():
+		var stepped_on_road := false
+		var rn := GameState.road_network as RoadNetwork
+		if rn != null:
+			var probe := global_position + walk_dir * 2.2
+			if rn.is_on_road(probe.x, probe.z, 0.6):
+				stepped_on_road = true
+		if _turn_timer <= 0.0 or is_on_wall() or stepped_on_road:
 			_turn_timer = randf_range(6.0, 14.0)
-			walk_dir = walk_dir.rotated(Vector3.UP, PI * 0.5 * (1.0 if randf() > 0.5 else -1.0)).normalized()
+			walk_dir = _pick_safe_sidewalk_dir(rn)
+		move_dir = walk_dir
 
 	velocity.x = move_dir.x * spd
 	velocity.z = move_dir.z * spd
 	move_and_slide()
+
+	var lim := RoadNetwork.CITY_HALF_SIZE - 4.0
+	global_position.x = clampf(global_position.x, -lim, lim)
+	global_position.z = clampf(global_position.z, -lim, lim)
 
 	if visual_root != null and move_dir.length_squared() > 0.01:
 		visual_root.rotation.y = lerp_angle(visual_root.rotation.y, atan2(move_dir.x, move_dir.z), delta * 8.0)
@@ -128,6 +145,27 @@ func _physics_process(delta: float) -> void:
 		var sw := sin(_anim_time) * 0.55
 		left_leg.rotation.x = sw
 		right_leg.rotation.x = -sw
+		if left_arm != null and right_arm != null:
+			left_arm.rotation.x = -sw * 0.72
+			right_arm.rotation.x = sw * 0.72
+
+
+func _pick_safe_sidewalk_dir(rn: RoadNetwork) -> Vector3:
+	var candidates: Array[Vector3] = [
+		walk_dir.rotated(Vector3.UP, PI * 0.5).normalized(),
+		walk_dir.rotated(Vector3.UP, -PI * 0.5).normalized(),
+		-walk_dir,
+	]
+	if randf() > 0.5:
+		var tmp := candidates[0]
+		candidates[0] = candidates[1]
+		candidates[1] = tmp
+	if rn != null:
+		for c in candidates:
+			var probe := global_position + c * 2.6
+			if not rn.is_on_road(probe.x, probe.z, 0.6):
+				return c
+	return candidates[0]
 
 
 func _check_nearby_danger() -> void:
@@ -135,6 +173,7 @@ func _check_nearby_danger() -> void:
 		var v := GameState.current_vehicle as BaseVehicle
 		var off := global_position - v.global_position
 		off.y = 0.0
-		if off.length() < 11.0 and v.get_speed_kmh() > 24.0:
-			_flee_timer = 4.0
+		var d := off.length()
+		if d > 0.1 and ((d < 11.5 and v.get_speed_kmh() > 24.0) or (d < 14.0 and v.is_honking)):
+			_flee_timer = 3.5
 			_flee_dir = off.normalized()

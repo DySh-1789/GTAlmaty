@@ -255,6 +255,82 @@ func _run_tests() -> void:
 		else:
 			print("[PASS] MultiMesh batching active: %d draw nodes (%d MI + %d MMI) rendering %d batched instances" % [total_draw_nodes, total_mi, total_mmi, total_instances])
 
+		# 17. Test ActivityManager & Kok-Tobe TV Tower presence
+		var activities := inst.get_node_or_null("ActivityManager") as ActivityManager
+		var kok_tobe := landmarks.get_node_or_null("KokTobeTower")
+		if activities == null or kok_tobe == null:
+			push_error("Missing ActivityManager or KokTobeTower node!")
+			errors += 1
+		else:
+			print("[PASS] ActivityManager & Kok-Tobe TV Tower active")
+
+			# 18. Test Almaty Taxi mission start, fare completion payout, and clean cancel
+			var money_before_taxi := GameState.money
+			activities.start_taxi_mission()
+			var minfo := activities.get_mission_info()
+			if not minfo.get("active", false) or minfo.get("type", "") != "taxi":
+				push_error("Taxi mission failed to start cleanly!")
+				errors += 1
+			else:
+				activities.complete_taxi_fare()
+				if GameState.money <= money_before_taxi or activities.taxi_streak != 1:
+					push_error("Taxi fare completion failed to pay tenge or increment streak!")
+					errors += 1
+				else:
+					print("[PASS] Almaty Taxi mission flow & payout verified (+%d tenge)" % (GameState.money - money_before_taxi))
+			activities.cancel_active_mission(false)
+
+			# 19. Test Al-Farabi Checkpoint Race completion & prize payout
+			var money_before_race := GameState.money
+			activities.start_race_mission()
+			activities.race_elapsed = 42.5
+			for _cp in range(ActivityManager.RACE_CHECKPOINTS.size()):
+				activities.advance_race_checkpoint()
+			if activities.active_mission != ActivityManager.MissionType.NONE or GameState.money <= money_before_race or GameState.best_race_time <= 0.0:
+				push_error("Al-Farabi Race failed to complete or pay prize!")
+				errors += 1
+			else:
+				print("[PASS] Al-Farabi 6-checkpoint Race completed (best=%.1fs, +%d tenge)" % [GameState.best_race_time, GameState.money - money_before_race])
+
+			# 20. Test STO Pay'n'Spray repair, repaint, heal & wanted clear
+			GameState.current_vehicle = test_veh
+			test_veh.set_player_driven(true)
+			GameState.set_play_mode(GameState.PlayMode.DRIVING)
+			test_veh.apply_vehicle_damage(55.0)
+			GameState.health = 50.0
+			WantedManager.add_heat(250.0, "STO test")
+			var color_before := test_veh.paint_material.albedo_color
+			activities.trigger_service_bay("sto_dostyk")
+			if test_veh.vehicle_health < 99.9 or GameState.health < 99.9 or WantedManager.wanted_stars != 0 or test_veh.paint_material.albedo_color == color_before:
+				push_error("STO Pay'n'Spray failed repair/heal/wanted-clear/repaint!")
+				errors += 1
+			else:
+				print("[PASS] STO Pay'n'Spray repaired vehicle, healed player, repainted, and cleared wanted level")
+
+			# 21. Test Drift combo banking & tenge formatter
+			var money_before_drift := GameState.money
+			test_veh.drift_score = 400.0
+			test_veh.drift_multiplier = 3
+			test_veh._bank_or_clear_drift(true)
+			if GameState.money <= money_before_drift or GameState.best_drift_score < 400 or GameState.format_tenge(15000) != "15 000":
+				push_error("Drift payout or tenge formatter failed!")
+				errors += 1
+			else:
+				print("[PASS] Drift combo banked (+%d tenge) & tenge formatter verified" % (GameState.money - money_before_drift))
+			GameState.respawn_player()
+
+		# 22. Test WantedManager arrest progress propagation
+		WantedManager.clear_wanted()
+		WantedManager.add_heat(120.0, "Arrest bar test")
+		WantedManager.report_arrest_progress(0.65)
+		WantedManager._process(0.016)
+		if absf(WantedManager.arrest_progress - 0.65) > 0.01:
+			push_error("WantedManager failed to propagate arrest_progress (got %.2f)" % WantedManager.arrest_progress)
+			errors += 1
+		else:
+			print("[PASS] WantedManager arrest progress bar signal verified")
+		WantedManager.clear_wanted()
+
 		inst.queue_free()
 		await get_tree().process_frame
 
